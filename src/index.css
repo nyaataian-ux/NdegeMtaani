@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+@layer base {
+  html {
+    background-color: var(--spinx-bg);
+    color: var(--spinx-text);
+    font-family: var(--spinx-font-body);
+    color-scheme: light;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #EEF1F5;
+    background-image: radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--spinx-text);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--spinx-font-display);
+    text-wrap: balance;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--spinx-green);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--spinx-font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--spinx-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.spinx-stage-surface {
+  background:
+    linear-gradient(180deg, #111824 0%, #090D14 100%);
+}
+
+.spinx-card {
+  background-color: #FFFFFF;
+  border: 1px solid #D6DEE8;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 8px 20px -6px rgba(15, 23, 42, 0.07);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

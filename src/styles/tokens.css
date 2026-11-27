@@ -1,0 +1,19 @@
+:root {
+  --spinx-bg: #F1F3F6;
+  --spinx-panel: #FFFFFF;
+  --spinx-panel-secondary: #F7F9FB;
+  --spinx-charcoal: #373D47;
+  --spinx-text: #111827;
+  --spinx-text-muted: #4B5563;
+  --spinx-green: #159E0D;
+  --spinx-green-hover: #12850B;
+  --spinx-green-deep: #0E7608;
+  --spinx-gold: #D97706;
+  --spinx-gold-bright: #F5A623;
+  --spinx-border: #E2E7EE;
+  --spinx-danger: #DC2626;
+  --spinx-success: #159E0D;
+  --spinx-font-display: 'Outfit', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --spinx-font-body: 'DM Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --spinx-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}

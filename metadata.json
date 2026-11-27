@@ -1,0 +1,6 @@
+{
+  "name": "SpinX Games",
+  "description": "Local-first virtual-credit multi-game entertainment demo featuring Spin & Win, Crash, and Lucky Lotto.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
