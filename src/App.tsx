@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { BellOff, Volume2, VolumeX } from 'lucide-react';
 import {
   fetchAppState,
+  fetchMpesaStkStatus,
   postCashoutCrash,
   postClaimMission,
   postDrawLotto,
+  postMpesaStkPush,
   postRequestWithdrawal,
   postResetWallet,
   postSpinWheel,
@@ -45,6 +47,8 @@ import type {
   GameId,
   MissionId,
   MissionsSnapshot,
+  MpesaDarajaStatus,
+  MpesaDepositRecord,
   NavRoute,
   SessionPreferences,
   SimulatedWithdrawalRequest,
@@ -65,6 +69,18 @@ export default function App() {
     createInitialWalletState(getDefaultDemoConfig().initialBalance)
   );
   const [withdrawals, setWithdrawals] = useState<SimulatedWithdrawalRequest[]>([]);
+  const [mpesaDeposits, setMpesaDeposits] = useState<MpesaDepositRecord[]>([]);
+  const [mpesaStatus, setMpesaStatus] = useState<MpesaDarajaStatus>({
+    environment: 'sandbox',
+    stkConfigured: false,
+    b2cConfigured: false,
+    callbackSecretConfigured: false,
+    callbackUrlReady: false,
+    callbackUrlDisplay: null,
+    shortcodeMasked: null,
+    missingStkVars: [],
+    missingB2cVars: [],
+  });
   const [activeCrash, setActiveCrash] = useState<PublicCrashRound | null>(null);
   const [missions, setMissions] = useState<MissionsSnapshot>(() =>
     buildMissionsSnapshot(createInitialMissionState())
@@ -107,11 +123,28 @@ export default function App() {
     fetchAppState()
       .then((data) => {
         if (!active) return;
-        setWallet(data.wallet);
-        setConfig(data.config);
-        setConfigLogs(data.configLogs);
-        setWithdrawals(data.withdrawals);
-        setActiveCrash(data.activeCrash);
+        if (data.wallet && typeof data.wallet.balance === 'number') {
+          setWallet(data.wallet);
+        }
+        if (data.config) setConfig(data.config);
+        if (Array.isArray(data.configLogs)) setConfigLogs(data.configLogs);
+        if (Array.isArray(data.withdrawals)) setWithdrawals(data.withdrawals);
+        if (Array.isArray(data.mpesaDeposits)) {
+          setMpesaDeposits(
+            data.mpesaDeposits.filter(
+              (d): d is MpesaDepositRecord =>
+                Boolean(
+                  d &&
+                    typeof d.checkoutRequestId === 'string' &&
+                    typeof d.status === 'string'
+                )
+            )
+          );
+        }
+        if (data.mpesaStatus) {
+          setMpesaStatus(data.mpesaStatus);
+        }
+        setActiveCrash(data.activeCrash ?? null);
         if (data.missions) {
           setMissions(data.missions);
         }
@@ -302,6 +335,128 @@ export default function App() {
     []
   );
 
+  const upsertMpesaDeposit = useCallback((deposit: MpesaDepositRecord) => {
+    if (
+      !deposit ||
+      typeof deposit.checkoutRequestId !== 'string' ||
+      typeof deposit.status !== 'string'
+    ) {
+      return;
+    }
+    setMpesaDeposits((prev) => {
+      const cleanPrev = prev.filter(
+        (d): d is MpesaDepositRecord =>
+          Boolean(d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string')
+      );
+      const idx = cleanPrev.findIndex(
+        (d) => d.checkoutRequestId === deposit.checkoutRequestId
+      );
+      if (idx === -1) return [deposit, ...cleanPrev].slice(0, 30);
+      const next = [...cleanPrev];
+      next[idx] = deposit;
+      return next;
+    });
+  }, []);
+
+  const handleMpesaStkDeposit = useCallback(
+    async (
+      amount: number,
+      phone: string
+    ): Promise<
+      { ok: true; deposit: MpesaDepositRecord } | { ok: false; error: string }
+    > => {
+      try {
+        const res = await postMpesaStkPush(amount, phone);
+        if (res?.wallet && typeof res.wallet.balance === 'number') {
+          setWallet(res.wallet);
+        }
+        if (
+          !res?.deposit ||
+          typeof res.deposit.checkoutRequestId !== 'string' ||
+          typeof res.deposit.status !== 'string'
+        ) {
+          return {
+            ok: false,
+            error: 'M-Pesa request did not return a valid transaction record.',
+          };
+        }
+        upsertMpesaDeposit(res.deposit);
+        return { ok: true, deposit: res.deposit };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'M-Pesa STK Push request failed.',
+        };
+      }
+    },
+    [upsertMpesaDeposit]
+  );
+
+  const handlePollMpesaDeposit = useCallback(
+    async (
+      checkoutRequestId: string
+    ): Promise<
+      { ok: true; deposit: MpesaDepositRecord } | { ok: false; error: string }
+    > => {
+      try {
+        const res = await fetchMpesaStkStatus(checkoutRequestId);
+        if (res?.wallet && typeof res.wallet.balance === 'number') {
+          setWallet(res.wallet);
+        }
+        if (
+          !res?.deposit ||
+          typeof res.deposit.checkoutRequestId !== 'string' ||
+          typeof res.deposit.status !== 'string'
+        ) {
+          return {
+            ok: false,
+            error: 'Could not read M-Pesa transaction status.',
+          };
+        }
+        upsertMpesaDeposit(res.deposit);
+        return { ok: true, deposit: res.deposit };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Could not check M-Pesa payment status.',
+        };
+      }
+    },
+    [upsertMpesaDeposit]
+  );
+
+  const pendingMpesaIdsKey = mpesaDeposits
+    .filter(
+      (d): d is MpesaDepositRecord =>
+        Boolean(d && d.status === 'PENDING' && typeof d.checkoutRequestId === 'string')
+    )
+    .map((d) => d.checkoutRequestId)
+    .join(',');
+
+  useEffect(() => {
+    if (!pendingMpesaIdsKey) return;
+    const ids = pendingMpesaIdsKey.split(',').filter(Boolean);
+    let cancelled = false;
+    let ticks = 0;
+
+    const timer = window.setInterval(() => {
+      if (cancelled) return;
+      ticks += 1;
+      if (ticks > 36) {
+        window.clearInterval(timer);
+        return;
+      }
+      ids.forEach((id) => {
+        void handlePollMpesaDeposit(id);
+      });
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [pendingMpesaIdsKey, handlePollMpesaDeposit]);
+
   const handleSimulatedTopUp = useCallback(
     async (
       amount: number,
@@ -346,6 +501,15 @@ export default function App() {
       const res = await postResetWallet();
       setWallet(res.wallet);
       setWithdrawals(res.withdrawals);
+      setMpesaDeposits((prev) =>
+        prev
+          .filter((d): d is MpesaDepositRecord => Boolean(d && typeof d.status === 'string'))
+          .map((d) =>
+            d.status === 'PENDING'
+              ? { ...d, status: 'CANCELLED', resultDesc: 'Cancelled on wallet reset' }
+              : d
+          )
+      );
       setActiveCrash(null);
     } finally {
       setIsWheelBusy(false);
@@ -373,11 +537,26 @@ export default function App() {
       config: DemoConfig;
       configLogs: ConfigChangeLog[];
       withdrawals: SimulatedWithdrawalRequest[];
+      mpesaDeposits?: MpesaDepositRecord[];
+      mpesaStatus?: MpesaDarajaStatus;
     }) => {
       setWallet(data.wallet);
       setConfig(data.config);
       setConfigLogs(data.configLogs);
       setWithdrawals(data.withdrawals);
+      if (Array.isArray(data.mpesaDeposits)) {
+        setMpesaDeposits(
+          data.mpesaDeposits.filter(
+            (d): d is MpesaDepositRecord =>
+              Boolean(
+                d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string'
+              )
+          )
+        );
+      }
+      if (data.mpesaStatus) {
+        setMpesaStatus(data.mpesaStatus);
+      }
     },
     []
   );
@@ -462,12 +641,15 @@ export default function App() {
             roundsPlayed={wallet.activity.length}
             recentActivity={wallet.activity}
             withdrawals={withdrawals}
+            mpesaDeposits={mpesaDeposits}
             missions={missions}
+            mpesaStatus={mpesaStatus}
             onPlayGame={handlePlayGame}
             onNavigate={handleNavigate}
             onOpenResetModal={() => setIsResetModalOpen(true)}
             onOpenCashier={(mode) => setCashierModalMode(mode)}
             onClaimMission={handleClaimMission}
+            onMpesaStkDeposit={handleMpesaStkDeposit}
             onSimulatedTopUp={handleSimulatedTopUp}
             onRequestWithdrawal={handleRequestWithdrawal}
           />
@@ -690,7 +872,11 @@ export default function App() {
         isOpen={cashierModalMode !== null}
         mode={cashierModalMode ?? 'deposit'}
         balance={wallet.balance}
+        mpesaStatus={mpesaStatus}
+        mpesaDeposits={mpesaDeposits}
         onChangeMode={(mode) => setCashierModalMode(mode)}
+        onMpesaStkDeposit={handleMpesaStkDeposit}
+        onPollMpesaDeposit={handlePollMpesaDeposit}
         onSimulatedTopUp={handleSimulatedTopUp}
         onRequestWithdrawal={handleRequestWithdrawal}
         onClose={() => setCashierModalMode(null)}

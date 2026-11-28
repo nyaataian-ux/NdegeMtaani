@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeBalanceFromLedger, verifyLedgerIntegrity } from './demoLedger';
 import {
+  applyMpesaDeposit,
   applySimulatedTopUp,
   createInitialWalletState,
   createSimulatedWithdrawal,
@@ -8,6 +9,7 @@ import {
   MIN_DEMO_STAKE,
   MIN_SIMULATED_WITHDRAWAL,
   recordInstantRound,
+  refundFailedB2CWithdrawal,
   reserveRoundStake,
   resetWalletState,
   resolveSimulatedWithdrawal,
@@ -105,6 +107,54 @@ describe('demoWallet & demoLedger', () => {
     expect(approved.request.status).toBe('APPROVED');
     expect(approved.state.balance).toBe(600);
     expect(verifyLedgerIntegrity(approved.state.ledger).valid).toBe(true);
+  });
+
+  it('credits M-Pesa STK deposit idempotently and refunds failed B2C once', () => {
+    const initial = createInitialWalletState(1000);
+    const credited = applyMpesaDeposit(initial, {
+      checkoutRequestId: 'ws_CO_12345',
+      amount: 500,
+      mpesaReceiptNumber: 'UA11XYZ999',
+      maskedPhone: '25471***678',
+    });
+    expect(credited.ok).toBe(true);
+    if (!credited.ok) return;
+    expect(credited.state.balance).toBe(1500);
+    expect(verifyLedgerIntegrity(credited.state.ledger).valid).toBe(true);
+
+    // Duplicate callback with same CheckoutRequestID is blocked
+    const dupCredit = applyMpesaDeposit(credited.state, {
+      checkoutRequestId: 'ws_CO_12345',
+      amount: 500,
+      mpesaReceiptNumber: 'UA11XYZ999',
+      maskedPhone: '25471***678',
+    });
+    expect(dupCredit.ok).toBe(false);
+
+    // Hold withdrawal then reverse on B2C failure once
+    const held = createSimulatedWithdrawal(credited.state, 400, '25471***678');
+    expect(held.ok).toBe(true);
+    if (!held.ok) return;
+    expect(held.state.balance).toBe(1100);
+
+    const reversed = refundFailedB2CWithdrawal(
+      held.state,
+      held.request,
+      'Recipient not registered'
+    );
+    expect(reversed.ok).toBe(true);
+    if (!reversed.ok) return;
+    expect(reversed.state.balance).toBe(1500);
+    expect(reversed.request.status).toBe('REJECTED');
+    expect(reversed.request.b2cStatus).toBe('FAILED');
+    expect(verifyLedgerIntegrity(reversed.state.ledger).valid).toBe(true);
+
+    const dupRefund = refundFailedB2CWithdrawal(
+      reversed.state,
+      reversed.request,
+      'Duplicate timeout'
+    );
+    expect(dupRefund.ok).toBe(false);
   });
 
   it('prevents duplicate settlement of the same roundId', () => {

@@ -23,8 +23,10 @@ import {
 import {
   fetchAdminOverview,
   fetchAdminStatus,
+  fetchMpesaStkStatus,
   postAdminClaim,
   postAdminLogin,
+  postAdminMpesaTestAuth,
   postAdminWalletReset,
   postReviewWithdrawal,
   putAdminConfig,
@@ -47,6 +49,8 @@ interface AdminViewProps {
     config: AdminOverviewData['config'];
     configLogs: AdminOverviewData['configLogs'];
     withdrawals: AdminOverviewData['withdrawals'];
+    mpesaDeposits?: AdminOverviewData['mpesaDeposits'];
+    mpesaStatus?: AdminOverviewData['mpesaStatus'];
   }) => void;
 }
 
@@ -73,6 +77,11 @@ export function AdminView({
   const [busyWithdrawalId, setBusyWithdrawalId] = useState<string | null>(null);
   const [noteByWithdrawal, setNoteByWithdrawal] = useState<Record<string, string>>({});
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [testingDarajaOAuth, setTestingDarajaOAuth] = useState(false);
+  const [darajaOAuthResult, setDarajaOAuthResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   // Editable config fields synced when overview loads
   const [initialBalInput, setInitialBalInput] = useState('10000');
@@ -145,6 +154,8 @@ export function AdminView({
           config: data.config,
           configLogs: data.configLogs,
           withdrawals: data.withdrawals,
+          mpesaDeposits: data.mpesaDeposits,
+          mpesaStatus: data.mpesaStatus,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to load Admin overview.';
@@ -231,11 +242,15 @@ export function AdminView({
         config: data.config,
         configLogs: data.configLogs,
         withdrawals: data.withdrawals,
+        mpesaDeposits: data.mpesaDeposits,
+        mpesaStatus: data.mpesaStatus,
       });
       setActionNotice(
         action === 'APPROVE'
-          ? 'Simulated withdrawal approved in demo ledger.'
-          : 'Simulated withdrawal rejected and Ksh refunded to player balance.'
+          ? data.mpesaStatus.b2cConfigured
+            ? 'Withdrawal approved and dispatched to Safaricom M-Pesa B2C.'
+            : 'Withdrawal approved in demo ledger (B2C credentials not configured).'
+          : 'Withdrawal rejected and Ksh refunded to player balance.'
       );
     } catch (err) {
       setActionError(
@@ -293,6 +308,8 @@ export function AdminView({
         config: data.config,
         configLogs: data.configLogs,
         withdrawals: data.withdrawals,
+        mpesaDeposits: data.mpesaDeposits,
+        mpesaStatus: data.mpesaStatus,
       });
       setActionNotice('Server demo configuration saved.');
     } catch (err) {
@@ -325,6 +342,8 @@ export function AdminView({
         config: data.config,
         configLogs: data.configLogs,
         withdrawals: data.withdrawals,
+        mpesaDeposits: data.mpesaDeposits,
+        mpesaStatus: data.mpesaStatus,
       });
       setActionNotice('Advert placements saved and published to the lobby.');
     } catch (err) {
@@ -344,11 +363,30 @@ export function AdminView({
         config: data.config,
         configLogs: data.configLogs,
         withdrawals: data.withdrawals,
+        mpesaDeposits: data.mpesaDeposits,
+        mpesaStatus: data.mpesaStatus,
       });
       setConfirmResetOpen(false);
       setActionNotice('Server Ksh wallet and simulated queue reset cleanly.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to reset server wallet.');
+    }
+  };
+
+  const handleTestDarajaOAuth = async () => {
+    if (!adminToken) return;
+    setTestingDarajaOAuth(true);
+    setDarajaOAuthResult(null);
+    try {
+      const res = await postAdminMpesaTestAuth(adminToken);
+      setDarajaOAuthResult({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setDarajaOAuthResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'OAuth verification failed.',
+      });
+    } finally {
+      setTestingDarajaOAuth(false);
     }
   };
 
@@ -689,13 +727,21 @@ export function AdminView({
                 </div>
               </section>
 
-              {/* Simulated Withdrawal Review Queue */}
+              {/* M-Pesa & Withdrawal Review Queue */}
               <section className="overflow-hidden rounded-xl border border-[#E2E7EE] bg-white shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-[#111821] border-t-2 border-[#159E0D] px-5 py-3 text-white">
                   <div className="flex items-center gap-3">
-                    <MpesaMark tone="dark" size="compact" />
+                    <MpesaMark
+                      tone="dark"
+                      size="compact"
+                      tagLabel={
+                        overview.mpesaStatus.b2cConfigured
+                          ? `B2C ${overview.mpesaStatus.environment.toUpperCase()}`
+                          : 'QUEUE'
+                      }
+                    />
                     <h2 className="font-display text-sm font-bold">
-                      Simulated Payout Queue (Min 100 Ksh)
+                      M-Pesa Payout Queue (Min 100 Ksh)
                     </h2>
                   </div>
                   <span className="text-xs text-[#94A3B8]">
@@ -705,8 +751,8 @@ export function AdminView({
 
                 {overview.withdrawals.length === 0 ? (
                   <div className="p-6 text-center text-xs text-[#6B7280]">
-                    No simulated withdrawal requests yet. Players can submit test
-                    withdrawal requests (minimum 100 Ksh) from the Lobby Play Slip.
+                    No withdrawal requests yet. Players can submit withdrawal requests
+                    (minimum 100 Ksh) from the M-Pesa Cashier.
                   </div>
                 ) : (
                   <div className="divide-y divide-[#EDF0F4]">
@@ -721,22 +767,30 @@ export function AdminView({
                               Ref: {w.accountRef}
                             </span>
                           </div>
-                          <span
-                            className={`rounded-md px-2 py-0.5 font-mono-tabular text-[11px] font-bold ${
-                              w.status === 'PENDING'
-                                ? 'bg-[#FEF3C7] text-[#B45309]'
-                                : w.status === 'APPROVED'
-                                  ? 'bg-[#DCFCE7] text-[#15803D]'
-                                  : 'bg-[#FEE2E2] text-[#B91C1C]'
-                            }`}
-                          >
-                            {w.status}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {w.b2cStatus && w.b2cStatus !== 'NOT_SENT' && (
+                              <span className="rounded-md bg-[#E0F2FE] px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-[#0369A1]">
+                                B2C {w.b2cStatus}
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-md px-2 py-0.5 font-mono-tabular text-[11px] font-bold ${
+                                w.status === 'PENDING'
+                                  ? 'bg-[#FEF3C7] text-[#B45309]'
+                                  : w.status === 'APPROVED'
+                                    ? 'bg-[#DCFCE7] text-[#15803D]'
+                                    : 'bg-[#FEE2E2] text-[#B91C1C]'
+                              }`}
+                            >
+                              {w.status}
+                            </span>
+                          </div>
                         </div>
 
                         <p className="text-[11px] text-[#6B7280]">
                           Requested: {new Date(w.createdAt).toLocaleString()}
-                          {w.adminNote ? ` · Note: ${w.adminNote}` : ''}
+                          {w.mpesaTransactionId ? ` · Tx: ${w.mpesaTransactionId}` : ''}
+                          {w.adminNote ? ` · ${w.adminNote}` : ''}
                         </p>
 
                         {w.status === 'PENDING' && (
@@ -760,7 +814,11 @@ export function AdminView({
                               className="inline-flex items-center gap-1 rounded-lg bg-[#159E0D] px-3 py-1.5 font-bold text-white hover:bg-[#12850B] disabled:opacity-50"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Approve (Demo)</span>
+                              <span>
+                                {overview.mpesaStatus.b2cConfigured
+                                  ? 'Approve & Send M-Pesa B2C'
+                                  : 'Approve (Demo)'}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -1104,38 +1162,223 @@ export function AdminView({
               </section>
 
               <section className="overflow-hidden rounded-xl border border-[#E2E7EE] bg-white shadow-xs">
-                <div className="bg-[#373D47] px-5 py-3 text-white">
-                  <h2 className="font-display text-sm font-bold">
-                    Safaricom Daraja Readiness (Phase 2)
-                  </h2>
+                <div className="flex items-center justify-between bg-[#111821] border-t-2 border-[#159E0D] px-5 py-3 text-white">
+                  <div className="flex items-center gap-2.5">
+                    <MpesaMark
+                      tone="dark"
+                      size="compact"
+                      tagLabel={overview.mpesaStatus.environment.toUpperCase()}
+                    />
+                    <h2 className="font-display text-sm font-bold">
+                      Safaricom Daraja Connection
+                    </h2>
+                  </div>
+                  {overview.mpesaStatus.shortcodeMasked && (
+                    <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                      Shortcode: {overview.mpesaStatus.shortcodeMasked}
+                    </span>
+                  )}
                 </div>
-                <div className="p-5 space-y-3 text-xs leading-relaxed text-[#4B5563]">
-                  <p>
-                    <strong className="text-[#111827]">Current Stage (Option 1):</strong>{' '}
-                    Server-authoritative Ksh backend is live with append-only
-                    ledger audit and simulated top-up/payout queue.
-                  </p>
-                  <ul className="list-disc pl-4 space-y-1.5">
-                    <li>
-                      <strong className="text-[#111827]">STK Push (Deposits):</strong>{' '}
-                      Add <code className="font-mono-tabular">/api/mpesa/stkpush</code>{' '}
-                      and <code className="font-mono-tabular">/api/mpesa/callback</code>{' '}
-                      using Safaricom Daraja OAuth credentials in{' '}
-                      <code className="font-mono-tabular">process.env</code>.
-                    </li>
-                    <li>
-                      <strong className="text-[#111827]">B2C API (Withdrawals):</strong>{' '}
-                      Wire the Admin &ldquo;Approve&rdquo; action to Daraja B2C only after
-                      receiving valid Kenyan BCLB licensing and production Paybill/Till
-                      certificates.
-                    </li>
-                    <li>
-                      <strong className="text-[#111827]">Callback Hardening:</strong>{' '}
-                      Enforce Safaricom IP allowlisting, idempotent{' '}
-                      <code className="font-mono-tabular">CheckoutRequestID</code> checks,
-                      and atomic database transactions before crediting live wallets.
-                    </li>
-                  </ul>
+                <div className="p-5 space-y-3.5 text-xs leading-relaxed text-[#4B5563]">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-2.5">
+                      <p className="text-[10px] font-semibold uppercase text-[#64748B]">
+                        STK Push Deposits
+                      </p>
+                      <p
+                        className={`mt-0.5 font-bold ${
+                          overview.mpesaStatus.stkConfigured
+                            ? 'text-[#159E0D]'
+                            : 'text-[#B45309]'
+                        }`}
+                      >
+                        {overview.mpesaStatus.stkConfigured ? 'Connected' : 'Missing Env Keys'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-2.5">
+                      <p className="text-[10px] font-semibold uppercase text-[#64748B]">
+                        B2C Withdrawals
+                      </p>
+                      <p
+                        className={`mt-0.5 font-bold ${
+                          overview.mpesaStatus.b2cConfigured
+                            ? 'text-[#159E0D]'
+                            : 'text-[#B45309]'
+                        }`}
+                      >
+                        {overview.mpesaStatus.b2cConfigured ? 'Connected' : 'Missing Env Keys'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {overview.mpesaStatus.callbackUrlDisplay && (
+                    <div className="rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-2.5 text-[11px]">
+                      <p className="font-semibold text-[#64748B]">Active HTTPS Callback Endpoint</p>
+                      <p className="mt-0.5 font-mono-tabular text-[#0F172A] break-all">
+                        {overview.mpesaStatus.callbackUrlDisplay}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={testingDarajaOAuth}
+                      onClick={() => void handleTestDarajaOAuth()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-1.5 text-[11px] font-bold text-[#0F172A] hover:border-[#159E0D] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${testingDarajaOAuth ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{testingDarajaOAuth ? 'Testing OAuth...' : 'Test Daraja OAuth'}</span>
+                    </button>
+                    {darajaOAuthResult && (
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          darajaOAuthResult.ok ? 'text-[#159E0D]' : 'text-[#DC2626]'
+                        }`}
+                      >
+                        {darajaOAuthResult.message}
+                      </span>
+                    )}
+                  </div>
+
+                  {(overview.mpesaStatus.missingStkVars.length > 0 ||
+                    overview.mpesaStatus.missingB2cVars.length > 0) && (
+                    <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3 text-[11px] text-[#92400E] space-y-1">
+                      {overview.mpesaStatus.missingStkVars.length > 0 && (
+                        <p>
+                          <strong>STK missing:</strong>{' '}
+                          <span className="font-mono-tabular">
+                            {overview.mpesaStatus.missingStkVars.join(', ')}
+                          </span>
+                        </p>
+                      )}
+                      {overview.mpesaStatus.missingB2cVars.length > 0 && (
+                        <p>
+                          <strong>B2C missing:</strong>{' '}
+                          <span className="font-mono-tabular">
+                            {overview.mpesaStatus.missingB2cVars.join(', ')}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <p className="font-bold text-[#111827]">
+                      Recent M-Pesa STK Push Log ({overview.mpesaDeposits.length})
+                    </p>
+                    {overview.mpesaDeposits.length === 0 ? (
+                      <p className="text-[11px] text-[#6B7280]">
+                        No live M-Pesa STK Push attempts recorded yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#EDF0F4] rounded-lg border border-[#E2E7EE]">
+                        {overview.mpesaDeposits.slice(0, 8).map((dep) => (
+                          <div
+                            key={dep.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                          >
+                            <div>
+                              <span className="font-mono-tabular font-bold text-[#111827]">
+                                {dep.amount.toLocaleString()} Ksh
+                              </span>{' '}
+                              <span className="font-mono-tabular text-[#64748B]">
+                                · {dep.maskedPhone}
+                              </span>
+                              {dep.mpesaReceiptNumber && (
+                                <span className="ml-1.5 font-mono-tabular font-bold text-[#159E0D]">
+                                  ({dep.mpesaReceiptNumber})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`font-mono-tabular font-bold ${
+                                  dep.status === 'COMPLETED'
+                                    ? 'text-[#159E0D]'
+                                    : dep.status === 'PENDING'
+                                      ? 'text-[#B45309]'
+                                      : 'text-[#DC2626]'
+                                }`}
+                              >
+                                {dep.status}
+                              </span>
+                              {dep.status === 'PENDING' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void fetchMpesaStkStatus(dep.checkoutRequestId).then(() => {
+                                      if (adminToken) void loadOverview(adminToken);
+                                    });
+                                  }}
+                                  className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 text-[10px] font-bold text-[#334155] hover:border-[#159E0D]"
+                                >
+                                  Re-check
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <p className="font-bold text-[#111827]">
+                      Verified Callback Audit ({overview.mpesaCallbacks.length})
+                    </p>
+                    {overview.mpesaCallbacks.length === 0 ? (
+                      <p className="text-[11px] text-[#6B7280]">
+                        No Safaricom STK callbacks received on{' '}
+                        <code className="font-mono-tabular">/api/payments/callback</code> yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#EDF0F4] rounded-lg border border-[#E2E7EE]">
+                        {overview.mpesaCallbacks.slice(0, 8).map((cb) => (
+                          <div key={cb.id} className="space-y-1 px-3 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-mono-tabular font-bold text-[#111827]">
+                                  {cb.amount !== null ? `${cb.amount.toLocaleString()} Ksh` : '—'}
+                                </span>{' '}
+                                <span className="font-mono-tabular text-[#64748B]">
+                                  · {cb.maskedPhone || 'n/a'}
+                                </span>
+                                {cb.mpesaReceiptNumber && (
+                                  <span className="ml-1.5 font-mono-tabular font-bold text-[#159E0D]">
+                                    ({cb.mpesaReceiptNumber})
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`font-mono-tabular text-[10px] font-bold ${
+                                  cb.outcome === 'CREDITED'
+                                    ? 'text-[#159E0D]'
+                                    : cb.outcome === 'DUPLICATE_IGNORED'
+                                      ? 'text-[#64748B]'
+                                      : 'text-[#DC2626]'
+                                }`}
+                              >
+                                {cb.outcome} (RC {cb.resultCode})
+                              </span>
+                            </div>
+                            <p className="font-mono-tabular text-[10px] text-[#64748B] break-all">
+                              Checkout: {cb.checkoutRequestId}
+                              {cb.merchantRequestId ? ` · Merchant: ${cb.merchantRequestId}` : ''}
+                              {cb.transactionDate ? ` · TxDate: ${cb.transactionDate}` : ''}
+                            </p>
+                            <p className="text-[10px] text-[#6B7280]">
+                              {new Date(cb.receivedAt).toLocaleString()}
+                              {cb.resultDesc ? ` · ${cb.resultDesc}` : ''}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </section>
             </div>

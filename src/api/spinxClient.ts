@@ -9,6 +9,9 @@ import type {
   FootballStateSnapshot,
   MissionId,
   MissionsSnapshot,
+  MpesaCallbackRecord,
+  MpesaDarajaStatus,
+  MpesaDepositRecord,
   SimulatedWithdrawalRequest,
   WalletState,
 } from '../types';
@@ -33,6 +36,8 @@ export interface AppBootstrapState {
   config: DemoConfig;
   configLogs: ConfigChangeLog[];
   withdrawals: SimulatedWithdrawalRequest[];
+  mpesaDeposits: MpesaDepositRecord[];
+  mpesaStatus: MpesaDarajaStatus;
   activeCrash: PublicCrashRound | null;
   missions: MissionsSnapshot;
   football: FootballStateSnapshot;
@@ -60,9 +65,11 @@ async function apiRequest<T>(
   const response = await fetch(url, { ...options, headers });
   const text = await response.text();
   let parsed: unknown = {};
+  let jsonValid = false;
   if (text) {
     try {
       parsed = JSON.parse(text);
+      jsonValid = true;
     } catch {
       parsed = { error: text };
     }
@@ -74,6 +81,21 @@ async function apiRequest<T>(
         ? (parsed as { error: string }).error
         : `Request failed (${response.status})`;
     throw new Error(errMsg);
+  }
+
+  if (text && !jsonValid) {
+    throw new Error('Unexpected non-JSON response from server.');
+  }
+
+  const parsedObj = parsed as { ok?: unknown; error?: unknown };
+  if (parsedObj && typeof parsedObj === 'object') {
+    if (parsedObj.ok === false || typeof parsedObj.error === 'string') {
+      throw new Error(
+        typeof parsedObj.error === 'string' && parsedObj.error.trim()
+          ? parsedObj.error
+          : 'Request failed.'
+      );
+    }
   }
 
   return parsed as T;
@@ -114,6 +136,43 @@ export function postResetWallet(): Promise<{
   withdrawals: SimulatedWithdrawalRequest[];
 }> {
   return apiRequest('/api/wallet/reset', { method: 'POST' });
+}
+
+export function fetchMpesaStatus(): Promise<MpesaDarajaStatus> {
+  return apiRequest('/api/mpesa/status');
+}
+
+export function postMpesaStkPush(
+  amount: number,
+  phone: string
+): Promise<{
+  ok: true;
+  deposit: MpesaDepositRecord;
+  wallet: WalletState;
+}> {
+  return apiRequest('/api/mpesa/stkpush', {
+    method: 'POST',
+    body: JSON.stringify({ amount, phone }),
+  });
+}
+
+export function fetchPaymentStatusSummary(): Promise<{
+  daraja: MpesaDarajaStatus;
+  recentDeposits: MpesaDepositRecord[];
+  recentCallbacks: MpesaCallbackRecord[];
+}> {
+  return apiRequest('/api/payments/status');
+}
+
+export function fetchMpesaStkStatus(checkoutRequestId: string): Promise<{
+  ok: true;
+  deposit: MpesaDepositRecord;
+  lastCallback?: MpesaCallbackRecord | null;
+  wallet: WalletState;
+}> {
+  return apiRequest(
+    `/api/payments/status/${encodeURIComponent(checkoutRequestId)}`
+  );
 }
 
 export function postSpinWheel(
@@ -263,4 +322,12 @@ export function putAdminConfig(
 
 export function postAdminWalletReset(adminToken: string): Promise<AdminOverviewData> {
   return apiRequest('/api/admin/wallet/reset', { method: 'POST' }, adminToken);
+}
+
+export function postAdminMpesaTestAuth(adminToken: string): Promise<{
+  ok: boolean;
+  environment: 'sandbox' | 'production';
+  message: string;
+}> {
+  return apiRequest('/api/admin/mpesa/test-auth', { method: 'POST' }, adminToken);
 }

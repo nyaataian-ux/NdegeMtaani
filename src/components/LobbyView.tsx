@@ -25,11 +25,14 @@ import type {
   GameId,
   MissionId,
   MissionsSnapshot,
+  MpesaDarajaStatus,
+  MpesaDepositRecord,
   NavRoute,
   SimulatedWithdrawalRequest,
 } from '../types';
 import {
   MIN_DEMO_STAKE,
+  MIN_MPESA_DEPOSIT,
   MIN_SIMULATED_TOPUP,
   MIN_SIMULATED_WITHDRAWAL,
 } from '../wallet/demoWallet';
@@ -42,7 +45,9 @@ interface LobbyViewProps {
   roundsPlayed: number;
   recentActivity: ActivityRecord[];
   withdrawals: SimulatedWithdrawalRequest[];
+  mpesaDeposits: MpesaDepositRecord[];
   missions: MissionsSnapshot;
+  mpesaStatus: MpesaDarajaStatus;
   onPlayGame: (game: GameId) => void;
   onNavigate: (route: NavRoute) => void;
   onOpenResetModal: () => void;
@@ -50,6 +55,10 @@ interface LobbyViewProps {
   onClaimMission: (
     missionId: MissionId
   ) => Promise<{ ok: true; reward: number; title: string } | { ok: false; error: string }>;
+  onMpesaStkDeposit: (
+    amount: number,
+    phone: string
+  ) => Promise<{ ok: true; deposit: MpesaDepositRecord } | { ok: false; error: string }>;
   onSimulatedTopUp: (
     amount: number,
     phoneRef?: string
@@ -260,21 +269,24 @@ export function LobbyView({
   roundsPlayed,
   recentActivity,
   withdrawals,
+  mpesaDeposits,
   missions,
+  mpesaStatus,
   onPlayGame,
   onNavigate,
   onOpenResetModal,
   onOpenCashier,
   onClaimMission,
+  onMpesaStkDeposit,
   onSimulatedTopUp,
   onRequestWithdrawal,
 }: LobbyViewProps) {
   const [categoryFilter, setCategoryFilter] = useState<'all' | GameId>('all');
   const [slipTab, setSlipTab] = useState<'wallet' | 'recent'>('wallet');
   const [cashierMode, setCashierMode] = useState<'topup' | 'withdraw'>('topup');
-  const [topUpInput, setTopUpInput] = useState('500');
+  const [topUpInput, setTopUpInput] = useState('100');
   const [withdrawAmountInput, setWithdrawAmountInput] = useState('200');
-  const [phoneRefInput, setPhoneRefInput] = useState('0712345678');
+  const [phoneRefInput, setPhoneRefInput] = useState('');
   const [cashierBusy, setCashierBusy] = useState(false);
   const [claimingMissionId, setClaimingMissionId] = useState<MissionId | null>(null);
   const [cashierNotice, setCashierNotice] = useState<{
@@ -285,6 +297,12 @@ export function LobbyView({
 
   const slipRecent = recentActivity.slice(0, 6);
   const recentWithdrawals = withdrawals.slice(0, 3);
+  const latestMpesaDeposits = mpesaDeposits
+    .filter(
+      (d): d is MpesaDepositRecord =>
+        Boolean(d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string')
+    )
+    .slice(0, 2);
   const visibleCards =
     categoryFilter === 'all'
       ? GAME_CARDS
@@ -296,14 +314,31 @@ export function LobbyView({
     setCashierBusy(true);
     try {
       const amount = Number(topUpInput);
-      const res = await onSimulatedTopUp(amount, phoneRefInput.trim() || undefined);
-      if (!res.ok) {
-        setCashierNotice({ type: 'error', text: res.error ?? 'Top-up failed.' });
+      if (mpesaStatus.stkConfigured) {
+        const res = await onMpesaStkDeposit(amount, phoneRefInput);
+        if (!res.ok) {
+          setCashierNotice({ type: 'error', text: res.error });
+        } else if (!res.deposit) {
+          setCashierNotice({
+            type: 'error',
+            text: 'M-Pesa request did not return a transaction record.',
+          });
+        } else {
+          setCashierNotice({
+            type: 'ok',
+            text: `STK Push sent to ${res.deposit.maskedPhone} (${res.deposit.amount.toLocaleString()} Ksh). Confirm PIN on phone.`,
+          });
+        }
       } else {
-        setCashierNotice({
-          type: 'ok',
-          text: `Added +${amount.toLocaleString()} Ksh (simulated test credit).`,
-        });
+        const res = await onSimulatedTopUp(amount, phoneRefInput.trim() || undefined);
+        if (!res.ok) {
+          setCashierNotice({ type: 'error', text: res.error ?? 'Top-up failed.' });
+        } else {
+          setCashierNotice({
+            type: 'ok',
+            text: `Added +${amount.toLocaleString()} Ksh (offline test credit).`,
+          });
+        }
       }
     } finally {
       setCashierBusy(false);
@@ -322,7 +357,9 @@ export function LobbyView({
       } else {
         setCashierNotice({
           type: 'ok',
-          text: `Submitted simulated ${amount.toLocaleString()} Ksh withdrawal to Admin queue.`,
+          text: mpesaStatus.b2cConfigured
+            ? `Queued ${amount.toLocaleString()} Ksh M-Pesa B2C payout for Admin approval.`
+            : `Submitted ${amount.toLocaleString()} Ksh withdrawal to Admin queue.`,
         });
       }
     } finally {
@@ -1052,10 +1089,18 @@ export function LobbyView({
                     </p>
                   </div>
 
-                  {/* Simulated Demo Top-Up / Withdrawal Tester */}
+                  {/* M-Pesa Express Cashier */}
                   <div className="rounded-lg border border-[#E2E7EE] bg-[#FAFBFD] p-3 space-y-3">
                     <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
-                      <MpesaMark tone="light" size="compact" />
+                      <MpesaMark
+                        tone="light"
+                        size="compact"
+                        tagLabel={
+                          mpesaStatus.stkConfigured
+                            ? mpesaStatus.environment.toUpperCase()
+                            : 'TEST MODE'
+                        }
+                      />
                       <button
                         type="button"
                         onClick={() =>
@@ -1085,7 +1130,7 @@ export function LobbyView({
                         }`}
                       >
                         <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Sim Top-Up</span>
+                        <span>{mpesaStatus.stkConfigured ? 'STK Deposit' : 'Top-Up'}</span>
                       </button>
                       <button
                         type="button"
@@ -1100,29 +1145,54 @@ export function LobbyView({
                         }`}
                       >
                         <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Sim Withdraw</span>
+                        <span>Withdraw</span>
                       </button>
                     </div>
 
                     <p className="text-[11px] leading-snug text-[#6B7280]">
-                      Simulated Ksh only — no live Safaricom M-Pesa charges or
-                      cash payouts.
+                      {mpesaStatus.stkConfigured
+                        ? `Daraja ${mpesaStatus.environment} connected — sends real M-Pesa STK prompt to handset.`
+                        : 'Set MPESA_* Daraja secrets on server for live STK prompts, or use offline test credit.'}
                     </p>
 
                     {cashierMode === 'topup' ? (
                       <form onSubmit={handleTopUpSubmit} className="space-y-2.5">
                         <div>
                           <label
+                            htmlFor="sim-topup-phone"
+                            className="block text-[11px] font-semibold text-[#374151]"
+                          >
+                            Safaricom Number (07xx / 2547xx)
+                          </label>
+                          <input
+                            id="sim-topup-phone"
+                            type="tel"
+                            value={phoneRefInput}
+                            onChange={(e) => setPhoneRefInput(e.target.value)}
+                            placeholder="0712345678"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-semibold text-[#111827]"
+                          />
+                        </div>
+                        <div>
+                          <label
                             htmlFor="sim-topup-amount"
                             className="block text-[11px] font-semibold text-[#374151]"
                           >
-                            Amount (Min {MIN_SIMULATED_TOPUP} Ksh)
+                            Amount (Min{' '}
+                            {mpesaStatus.stkConfigured
+                              ? MIN_MPESA_DEPOSIT
+                              : MIN_SIMULATED_TOPUP}{' '}
+                            Ksh)
                           </label>
                           <input
                             id="sim-topup-amount"
                             type="number"
-                            min={MIN_SIMULATED_TOPUP}
-                            max={100000}
+                            min={
+                              mpesaStatus.stkConfigured
+                                ? MIN_MPESA_DEPOSIT
+                                : MIN_SIMULATED_TOPUP
+                            }
+                            max={150000}
                             step={1}
                             value={topUpInput}
                             onChange={(e) => setTopUpInput(e.target.value)}
@@ -1134,7 +1204,11 @@ export function LobbyView({
                           disabled={cashierBusy}
                           className="w-full rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white hover:bg-[#12850B] disabled:opacity-50 min-h-[38px]"
                         >
-                          {cashierBusy ? 'Applying...' : 'Add Simulated Ksh'}
+                          {cashierBusy
+                            ? 'Sending...'
+                            : mpesaStatus.stkConfigured
+                              ? 'Send M-Pesa STK Push'
+                              : 'Add Offline Test Ksh'}
                         </button>
                       </form>
                     ) : (
@@ -1144,11 +1218,11 @@ export function LobbyView({
                             htmlFor="sim-withdraw-ref"
                             className="block text-[11px] font-semibold text-[#374151]"
                           >
-                            Test Mobile Reference (Demo Only)
+                            Safaricom M-Pesa Number
                           </label>
                           <input
                             id="sim-withdraw-ref"
-                            type="text"
+                            type="tel"
                             value={phoneRefInput}
                             onChange={(e) => setPhoneRefInput(e.target.value)}
                             placeholder="0712345678"
@@ -1177,7 +1251,7 @@ export function LobbyView({
                           disabled={cashierBusy || balance < MIN_SIMULATED_WITHDRAWAL}
                           className="w-full rounded-lg bg-[#373D47] px-3 py-2 text-xs font-bold text-white hover:bg-[#1F242D] disabled:opacity-50 min-h-[38px]"
                         >
-                          {cashierBusy ? 'Submitting...' : 'Submit Sim Withdrawal'}
+                          {cashierBusy ? 'Submitting...' : 'Request M-Pesa Payout'}
                         </button>
                       </form>
                     )}
@@ -1194,10 +1268,40 @@ export function LobbyView({
                       </p>
                     )}
 
+                    {latestMpesaDeposits.length > 0 && (
+                      <div className="border-t border-[#E2E7EE] pt-2 space-y-1">
+                        <p className="text-[11px] font-semibold text-[#4B5563]">
+                          Recent M-Pesa STK Deposits
+                        </p>
+                        {latestMpesaDeposits.map((dep) => (
+                          <div
+                            key={dep.id}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-mono-tabular text-[#111827] truncate">
+                              {dep.amount.toLocaleString()} Ksh
+                              {dep.mpesaReceiptNumber ? ` · ${dep.mpesaReceiptNumber}` : ''}
+                            </span>
+                            <span
+                              className={`font-mono-tabular font-bold shrink-0 ${
+                                dep.status === 'PENDING'
+                                  ? 'text-[#B45309]'
+                                  : dep.status === 'COMPLETED'
+                                    ? 'text-[#159E0D]'
+                                    : 'text-[#DC2626]'
+                              }`}
+                            >
+                              {dep.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {recentWithdrawals.length > 0 && (
                       <div className="border-t border-[#E2E7EE] pt-2 space-y-1">
                         <p className="text-[11px] font-semibold text-[#4B5563]">
-                          Latest Simulated Requests
+                          Latest Payout Requests
                         </p>
                         {recentWithdrawals.map((w) => (
                           <div
