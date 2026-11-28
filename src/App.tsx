@@ -18,6 +18,7 @@ import { AdminView } from './components/AdminView';
 import { CashierModal, type CashierModalMode } from './components/CashierModal';
 import { ConfigView } from './components/ConfigView';
 import { Footer } from './components/Footer';
+import { GameActionBar } from './components/GameActionBar';
 import { GameTabs } from './components/GameTabs';
 import { Header } from './components/Header';
 import { LobbyView } from './components/LobbyView';
@@ -83,7 +84,20 @@ export default function App() {
   const [cashierModalMode, setCashierModalMode] = useState<CashierModalMode | null>(null);
   const [isWheelBusy, setIsWheelBusy] = useState(false);
   const [isCrashBusy, setIsCrashBusy] = useState(false);
+  const [isCrashActive, setIsCrashActive] = useState(false);
   const [showBreakReminder, setShowBreakReminder] = useState(false);
+
+  // Per-game stake state (persists when switching games)
+  const [gameStakes, setGameStakes] = useState<Record<GameId, number>>({
+    crash: 100,
+    wheel: 100,
+    lotto: 50,
+    football: 50,
+  });
+  const currentStake = gameStakes[activeGame] ?? 100;
+  const setCurrentStake = useCallback((stake: number) => {
+    setGameStakes((prev) => ({ ...prev, [activeGame]: stake }));
+  }, [activeGame]);
 
   const reducedMotion = useReducedMotion(prefs.reducedMotionOverride);
   const isGameBusy = isWheelBusy || isCrashBusy;
@@ -176,6 +190,10 @@ export default function App() {
     []
   );
 
+  const handleWheelSpin = useCallback(() => {
+    void handlePlayWheelRound(currentStake);
+  }, [currentStake, handlePlayWheelRound]);
+
   const handleStartCrashRound = useCallback(
     async (
       stake: number,
@@ -197,6 +215,10 @@ export default function App() {
     },
     []
   );
+
+  const handleCrashStart = useCallback(() => {
+    void handleStartCrashRound(currentStake, null);
+  }, [currentStake, handleStartCrashRound]);
 
   const handleTickCrashRound = useCallback(async (): Promise<
     | { ok: true; round: PublicCrashRound | null; settled: boolean }
@@ -253,6 +275,11 @@ export default function App() {
     },
     []
   );
+
+  const handleLottoDraw = useCallback(() => {
+    // This will be called from the LottoGame component with selected numbers
+    // The action bar just triggers the draw - the component handles the numbers
+  }, []);
 
   const handleClaimMission = useCallback(
     async (
@@ -455,84 +482,146 @@ export default function App() {
         )}
 
         {activeRoute === 'games' && serverLoaded && (
-          <div className="space-y-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <GameTabs
-                activeGame={activeGame}
-                onSelectGame={setActiveGame}
-                disabled={isGameBusy}
-              />
+          <>
+            <div className="space-y-5 pb-28 sm:pb-32 lg:pb-24">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <GameTabs
+                  activeGame={activeGame}
+                  onSelectGame={setActiveGame}
+                  disabled={isGameBusy}
+                />
 
-              <div className="flex items-center gap-2 self-start sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updatePrefs({ soundEnabled: !prefs.soundEnabled })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E7EE] bg-white px-3.5 py-2 text-xs font-semibold text-[#374151] shadow-xs hover:border-[#159E0D] hover:text-[#159E0D] min-h-[40px] whitespace-nowrap"
-                >
-                  {prefs.soundEnabled ? (
-                    <Volume2 className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>Sound: {prefs.soundEnabled ? 'On' : 'Off'}</span>
-                </button>
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updatePrefs({ soundEnabled: !prefs.soundEnabled })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E7EE] bg-white px-3.5 py-2 text-xs font-semibold text-[#374151] shadow-xs hover:border-[#159E0D] hover:text-[#159E0D] min-h-[40px] whitespace-nowrap"
+                  >
+                    {prefs.soundEnabled ? (
+                      <Volume2 className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
+                    ) : (
+                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>Sound: {prefs.soundEnabled ? 'On' : 'Off'}</span>
+                  </button>
+                </div>
               </div>
+
+              {activeGame === 'wheel' && (
+                <WheelGame
+                  balance={wallet.balance}
+                  segments={config.wheelSegments}
+                  recentRounds={wallet.activity.filter((a) => a.game === 'wheel')}
+                  pausedForBreak={prefs.pausedForBreak}
+                  reducedMotion={reducedMotion}
+                  soundEnabled={prefs.soundEnabled}
+                  onPlayWheelRound={handlePlayWheelRound}
+                  onNavigate={handleNavigate}
+                  onSpinStateChange={setIsWheelBusy}
+                />
+              )}
+
+              {activeGame === 'crash' && (
+                <CrashGame
+                  balance={wallet.balance}
+                  recentRounds={wallet.activity.filter((a) => a.game === 'crash')}
+                  initialActiveCrash={activeCrash}
+                  pausedForBreak={prefs.pausedForBreak}
+                  reducedMotion={reducedMotion}
+                  soundEnabled={prefs.soundEnabled}
+                  onStartCrashRound={handleStartCrashRound}
+                  onTickCrashRound={handleTickCrashRound}
+                  onCashoutCrashRound={handleCashoutCrashRound}
+                  onNavigate={handleNavigate}
+                  onActiveStateChange={(active) => {
+                    setIsCrashBusy(active);
+                    setIsCrashActive(active);
+                  }}
+                />
+              )}
+
+              {activeGame === 'lotto' && (
+                <LottoGame
+                  balance={wallet.balance}
+                  entryCost={config.lottoEntryCost}
+                  rewardTable={config.lottoRewardTable}
+                  pausedForBreak={prefs.pausedForBreak}
+                  reducedMotion={reducedMotion}
+                  soundEnabled={prefs.soundEnabled}
+                  onPlayLottoRound={handlePlayLottoRound}
+                  onNavigate={handleNavigate}
+                />
+              )}
+
+              {activeGame === 'football' && (
+                <FootballGame
+                  balance={wallet.balance}
+                  config={config.football}
+                  pausedForBreak={prefs.pausedForBreak}
+                  onWalletChange={setWallet}
+                />
+              )}
             </div>
 
-            {activeGame === 'wheel' && (
-              <WheelGame
-                balance={wallet.balance}
-                segments={config.wheelSegments}
-                recentRounds={wallet.activity.filter((a) => a.game === 'wheel')}
-                pausedForBreak={prefs.pausedForBreak}
-                reducedMotion={reducedMotion}
-                soundEnabled={prefs.soundEnabled}
-                onPlayWheelRound={handlePlayWheelRound}
-                onNavigate={handleNavigate}
-                onSpinStateChange={setIsWheelBusy}
-              />
-            )}
-
-            {activeGame === 'crash' && (
-              <CrashGame
-                balance={wallet.balance}
-                recentRounds={wallet.activity.filter((a) => a.game === 'crash')}
-                initialActiveCrash={activeCrash}
-                pausedForBreak={prefs.pausedForBreak}
-                reducedMotion={reducedMotion}
-                soundEnabled={prefs.soundEnabled}
-                onStartCrashRound={handleStartCrashRound}
-                onTickCrashRound={handleTickCrashRound}
-                onCashoutCrashRound={handleCashoutCrashRound}
-                onNavigate={handleNavigate}
-                onActiveStateChange={setIsCrashBusy}
-              />
-            )}
-
-            {activeGame === 'lotto' && (
-              <LottoGame
-                balance={wallet.balance}
-                entryCost={config.lottoEntryCost}
-                rewardTable={config.lottoRewardTable}
-                pausedForBreak={prefs.pausedForBreak}
-                reducedMotion={reducedMotion}
-                soundEnabled={prefs.soundEnabled}
-                onPlayLottoRound={handlePlayLottoRound}
-                onNavigate={handleNavigate}
-              />
-            )}
-
-            {activeGame === 'football' && (
-              <FootballGame
-                balance={wallet.balance}
-                config={config.football}
-                pausedForBreak={prefs.pausedForBreak}
-                onWalletChange={setWallet}
-              />
-            )}
-          </div>
+            {/* Sticky Game Action Bar - Near-the-action controls */}
+            <GameActionBar
+              activeGame={activeGame}
+              balance={wallet.balance}
+              stake={currentStake}
+              onStakeChange={setCurrentStake}
+              onGameChange={setActiveGame}
+              onPrimaryAction={
+                activeGame === 'wheel'
+                  ? handleWheelSpin
+                  : activeGame === 'crash'
+                  ? (isCrashActive ? handleCashoutCrashRound : handleCrashStart)
+                  : activeGame === 'lotto'
+                  ? () => {} // LottoGame handles its own draw with selected numbers
+                  : undefined
+              }
+              primaryActionLabel={
+                activeGame === 'wheel'
+                  ? isWheelBusy
+                    ? 'Spinning...'
+                    : 'Spin Wheel'
+                  : activeGame === 'crash'
+                  ? isCrashActive
+                    ? 'Cash Out'
+                    : 'Start Flight'
+                  : activeGame === 'lotto'
+                  ? 'Run Draw'
+                  : 'Play'
+              }
+              primaryActionDisabled={
+                activeGame === 'wheel'
+                  ? isWheelBusy || wallet.balance < MIN_DEMO_STAKE
+                  : activeGame === 'crash'
+                  ? isCrashActive
+                    ? false
+                    : wallet.balance < MIN_DEMO_STAKE
+                  : activeGame === 'lotto'
+                  ? false // Handled by LottoGame internally
+                  : true
+              }
+              primaryActionIcon={
+                activeGame === 'wheel'
+                  ? <RotateCw className="h-5 w-5" aria-hidden="true" />
+                  : activeGame === 'crash'
+                  ? isCrashActive
+                    ? <HandCoins className="h-5 w-5" aria-hidden="true" />
+                    : <Play className="h-5 w-5" aria-hidden="true" />
+                  : activeGame === 'lotto'
+                  ? <Sparkles className="h-5 w-5" aria-hidden="true" />
+                  : <Gamepad2 className="h-5 w-5" aria-hidden="true" />
+              }
+              isSpinning={isWheelBusy}
+              pausedForBreak={prefs.pausedForBreak}
+              reducedMotionOverride={prefs.reducedMotionOverride}
+              onNavigate={handleNavigate}
+            />
+          </>
         )}
 
         {activeRoute === 'activity' && (
