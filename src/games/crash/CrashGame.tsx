@@ -449,8 +449,8 @@ export function CrashGame({
       : startY - 20 - Math.pow(climbProgress, 0.8) * 184 + cruiseTurbulenceY;
 
   // Idle parked state showcases plane soaring or poised on approach corridor
-  const planeBaseX = activeRound ? activePlaneBaseX : 504;
-  const planeBaseY = activeRound ? activePlaneBaseY : 108;
+  const planeBaseX = activeRound ? activePlaneBaseX : 194;
+  const planeBaseY = activeRound ? activePlaneBaseY : 234;
 
   // Realistic stall & spiral dive when crashed
   const crashDropProgress =
@@ -498,21 +498,12 @@ export function CrashGame({
   const shakeY = totalShakeAmp > 0 ? Math.cos(animTimeMs * 0.23) * totalShakeAmp * 0.7 : 0;
 
   // High-speed 3-blade propeller strobe spin
-  const propSpinScale = reducedMotion
-    ? 0.85
-    : Math.sin(animTimeMs * (isRunning ? 0.115 : 0.038));
-  const propSecondaryScale = reducedMotion
-    ? 0.5
-    : Math.cos(animTimeMs * (isRunning ? 0.115 : 0.038));
+  const propellerRotationDeg = reducedMotion ? 0 : animTimeMs * (isRunning ? 24 : 6);
 
   // Altitude camera parallax: skyline & runway drop subtly as aircraft climbs above clouds
   const altitudeDropPx = activeRound ? climbProgress * 18 : 0;
-  const airspeedKts = !activeRound
-    ? 115
-    : Math.round(115 + takeoffPhase * 65 + Math.pow(climbProgress, 0.75) * 410);
-  const altitudeFt = !activeRound
-    ? 0
-    : Math.round(climbProgress * 36500);
+  const airspeedKts = activeRound ? Math.round(progressRatio * 185) : 0;
+  const altitudeFt = activeRound ? Math.round(climbProgress * 12000) : 0;
   const pitchDisplay = (-climbPitchDeg).toFixed(1);
 
   // Multi-layer parallax scrolling driven by airspeed
@@ -745,7 +736,7 @@ export function CrashGame({
               </g>
 
               {/* High-altitude starfield brightening as plane ascends */}
-              <g opacity={0.35 + progressRatio * 0.52}>
+              <g opacity={activeRound ? Math.min(0.7, climbProgress * 0.7) : 0.18}>
                 {SKY_STARS.map((s, idx) => (
                   <circle
                     key={idx}
@@ -1030,9 +1021,9 @@ export function CrashGame({
                 </g>
               )}
 
-              {/* Foreground Ultra-Detailed Crimson Aerobatic Aircraft */}
+              {/* Detailed single-engine aircraft with animated propeller and retracting gear */}
               <g
-                transform={`translate(${planeX}, ${planeY}) rotate(${climbPitchDeg}) scale(1.18)`}
+                transform={`translate(${planeX}, ${planeY}) rotate(${climbPitchDeg}) scale(1.5)`}
               >
                 {/* Billowing persistent contrail / runway wheel dust */}
                 {contrailPuffs.map((puff, idx) => (
@@ -1046,212 +1037,205 @@ export function CrashGame({
                   />
                 ))}
 
-                {/* Wingtip vortex hairline stream */}
+                {/* Wingtip vortex */}
                 {isRunning && !reducedMotion && progressRatio > 0.1 && (
                   <path
-                    d={`M -12 22 Q -48 ${24 + Math.sin(animTimeMs * 0.02) * 3} -96 28`}
+                    d={`M -18 31 Q -56 ${34 + Math.sin(animTimeMs * 0.02) * 3} -92 40`}
                     fill="none"
                     stroke="#E2E8F0"
-                    strokeOpacity="0.32"
-                    strokeWidth="1.2"
-                    strokeDasharray="6 4"
+                    strokeOpacity="0.42"
+                    strokeWidth="1.5"
+                    strokeDasharray="8 5"
                   />
                 )}
 
-                {/* Forward landing headlight beam during low-altitude climb & idle */}
+                {/* Landing light */}
                 {!isCrashed && gearExtension > 0.05 && (
                   <polygon
-                    points="36,4 116,-10 116,18"
+                    points="45,4 142,-12 142,23"
                     fill="url(#ndegeHeadlight)"
-                    opacity={gearExtension * 0.55}
+                    opacity={gearExtension * 0.32}
                   />
                 )}
 
-                {/* Afterburner & Mach-diamond exhaust cone */}
-                {!isCrashed && (
-                  <g>
-                    <circle
-                      cx="-34"
-                      cy="2"
-                      r={isRunning ? 16 + Math.sin(animTimeMs * 0.048) * 3.2 : 9}
-                      fill="url(#ndegeAfterburner)"
-                      fillOpacity={isRunning ? 0.88 : 0.45}
-                    />
-                    {isRunning && (
-                      <path
-                        d={`M -26 -2.5 L ${-52 - Math.abs(Math.sin(animTimeMs * 0.065)) * 14} 2 L -26 6.5 Z`}
-                        fill="#FEF08A"
-                        fillOpacity="0.94"
-                      />
-                    )}
-                  </g>
-                )}
-
-                {/* Retractable Tricycle Landing Gear */}
+                {/* Tricycle landing gear retracts after liftoff */}
                 {gearExtension > 0.04 && (
                   <g opacity={Math.min(1, gearExtension * 1.4)}>
-                    {/* Nose strut & tire */}
                     <line
-                      x1="20"
-                      y1="8"
-                      x2={20 - (1 - gearExtension) * 8}
-                      y2={8 + gearExtension * 9}
+                      x1="28"
+                      y1="7"
+                      x2={28 - (1 - gearExtension) * 7}
+                      y2={7 + gearExtension * 12}
                       stroke="#94A3B8"
-                      strokeWidth="1.6"
+                      strokeWidth="1.8"
                       strokeLinecap="round"
                     />
                     <circle
-                      cx={20 - (1 - gearExtension) * 8}
-                      cy={8 + gearExtension * 10}
-                      r="2.4"
-                      fill="#0F172A"
-                      stroke="#64748B"
-                      strokeWidth="0.7"
-                    />
-                    {/* Main wing gear strut & wheel */}
-                    <line
-                      x1="2"
-                      y1="8"
-                      x2={-2 - (1 - gearExtension) * 10}
-                      y2={8 + gearExtension * 10}
-                      stroke="#94A3B8"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                    />
-                    <circle
-                      cx={-2 - (1 - gearExtension) * 10}
-                      cy={8 + gearExtension * 11}
-                      r="3.2"
+                      cx={28 - (1 - gearExtension) * 7}
+                      cy={7 + gearExtension * 13}
+                      r="2.7"
                       fill="#0F172A"
                       stroke="#64748B"
                       strokeWidth="0.8"
                     />
+                    <line
+                      x1="-7"
+                      y1="7"
+                      x2={-10 - (1 - gearExtension) * 8}
+                      y2={7 + gearExtension * 13}
+                      stroke="#94A3B8"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                    <circle
+                      cx={-10 - (1 - gearExtension) * 8}
+                      cy={7 + gearExtension * 14}
+                      r="3.3"
+                      fill="#0F172A"
+                      stroke="#64748B"
+                      strokeWidth="0.9"
+                    />
                   </g>
                 )}
 
-                {/* Far Upper Wing */}
+                {/* Cast shadow and far wing */}
                 <path
-                  d={`M -4 -3 L 10 ${-24 * wingRollScale} L 21 ${-22 * wingRollScale} L 10 -2 Z`}
+                  d="M -38 8 C -15 12 20 12 44 6 L 48 10 C 20 19 -17 18 -38 12 Z"
+                  fill="#020617"
+                  fillOpacity="0.42"
+                  transform="translate(0, 4)"
+                />
+                <path
+                  d={`M -8 -4 L -1 ${-39 * wingRollScale} L 11 ${-42 * wingRollScale} L 17 -4 Z`}
                   fill="url(#ndegeWingRed)"
-                  stroke="#2D0707"
+                  stroke="#450A0A"
+                  strokeWidth="1.2"
+                />
+                <path
+                  d={`M -3 -12 L 7 ${-36 * wingRollScale}`}
+                  fill="none"
+                  stroke="#FCA5A5"
+                  strokeOpacity="0.65"
                   strokeWidth="1"
                 />
 
-                {/* Vertical Tail Fin, Rudder & Anti-Collision Red Strobe */}
+                {/* Tailplane, vertical stabilizer and anti-collision beacon */}
                 <path
-                  d="M -30 -2 L -39 -20 L -25 -18 L -14 -2 Z"
+                  d="M -30 0 L -49 -13 L -40 -15 L -19 -3 Z"
+                  fill="#991B1B"
+                  stroke="#450A0A"
+                  strokeWidth="1"
+                />
+                <path
+                  d="M -36 -3 L -44 -27 L -29 -24 L -17 -3 Z"
                   fill="#B91C1C"
-                  stroke="#2D0707"
-                  strokeWidth="1.1"
+                  stroke="#450A0A"
+                  strokeWidth="1.2"
                 />
                 <circle
-                  cx="-32"
-                  cy="-19"
-                  r="1.9"
+                  cx="-37"
+                  cy="-24"
+                  r="2"
                   fill="#EF4444"
                   fillOpacity={Math.sin(animTimeMs * 0.015) > 0.3 ? 0.98 : 0.25}
                 />
-                <path
-                  d="M -31 2 L -38 9 L -20 4 Z"
-                  fill="#DC2626"
-                  stroke="#2D0707"
-                  strokeWidth="1"
-                />
 
-                {/* Contoured Glossy Metallic Crimson Fuselage */}
+                {/* Low-wing red airframe */}
                 <path
-                  d="M -30 3 C -30 -5, -10 -10, 15 -8 C 29 -6, 37 -1, 41 2 C 37 7, 27 9, 13 9 C -9 9, -26 6, -30 3 Z"
+                  d="M -43 4 C -38 -3 -19 -8 8 -8 L 31 -6 Q 41 -4 49 1 L 53 4 L 44 7 Q 24 11 -3 10 L -31 8 Q -40 7 -43 4 Z"
                   fill={isCrashed ? '#7F1D1D' : 'url(#ndegeFuselage)'}
-                  stroke="#1F0404"
-                  strokeWidth="1.2"
+                  stroke="#450A0A"
+                  strokeWidth="1.4"
                 />
-
-                {/* Engine cowling louver vents & metallic panel seam */}
-                <line x1="25" y1="-5" x2="25" y2="7" stroke="#450A0A" strokeWidth="0.8" />
-                <line x1="-10" y1="-6" x2="-10" y2="7" stroke="#450A0A" strokeWidth="0.6" strokeOpacity="0.6" />
                 <path
-                  d="M 27 2 L 34 2 M 27 4.2 L 33 4.2"
+                  d="M -30 3 C -8 -2 17 -3 42 2"
+                  fill="none"
+                  stroke="#FCA5A5"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeOpacity="0.78"
+                />
+                <path
+                  d="M -23 6 C -4 9 18 8 37 5"
+                  fill="none"
+                  stroke="#7F1D1D"
+                  strokeWidth="1"
+                  strokeOpacity="0.9"
+                />
+                <path
+                  d="M 34 -4 L 34 7 M -20 -6 L -20 8"
+                  stroke="#450A0A"
+                  strokeWidth="0.8"
+                  strokeOpacity="0.68"
+                />
+                <path
+                  d="M 39 1 L 45 2.5"
                   stroke="#1F0404"
                   strokeWidth="0.9"
                   strokeLinecap="round"
                 />
 
-                {/* Specular metallic highlight streak along upper fuselage */}
+                {/* Canopy glazing and cockpit reflections */}
                 <path
-                  d="M -18 -3 C -2 -6, 16 -5, 31 -1"
-                  fill="none"
-                  stroke="#FCA5A5"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeOpacity="0.72"
-                />
-
-                {/* Bubble Glass Canopy + Pilot Helmet Silhouette */}
-                <path
-                  d="M 1 -7 C 9 -13, 21 -11, 27 -4 L 2 -4 Z"
+                  d="M 2 -7 Q 8 -17 21 -14 Q 30 -12 35 -5 L 7 -4 Z"
                   fill="url(#ndegeCockpit)"
-                  stroke="#0F172A"
-                  strokeWidth="1"
+                  stroke="#082F49"
+                  strokeWidth="1.2"
                 />
-                <circle cx="13" cy="-6.2" r="2.6" fill="#0F172A" fillOpacity="0.72" />
+                <path d="M 10 -11 Q 20 -15 28 -9" fill="none" stroke="#E0F2FE" strokeOpacity="0.72" strokeWidth="1.2" />
+                <circle cx="17" cy="-8.5" r="2.8" fill="#0F172A" fillOpacity="0.72" />
                 <path
-                  d="M 6 -8.8 L 18 -7.2"
+                  d="M 5 -9 L 15 -12"
                   stroke="#FFFFFF"
-                  strokeWidth="1.3"
+                  strokeWidth="1.4"
                   strokeLinecap="round"
                   strokeOpacity="0.9"
                 />
 
-                {/* Near Swept Wing with Aileron Trim */}
+                {/* Near wing, flap and aileron panel lines */}
                 <path
-                  d={`M -6 3 L -20 ${22 * wingRollScale} L -4 ${23 * wingRollScale} L 15 4 Z`}
+                  d={`M -10 3 L -42 ${31 * wingRollScale} L -24 ${36 * wingRollScale} L 20 8 Z`}
                   fill="url(#ndegeWingRed)"
-                  stroke="#2D0707"
-                  strokeWidth="1.1"
+                  stroke="#450A0A"
+                  strokeWidth="1.3"
                 />
-                {/* Starboard Green Navigation Strobe Light */}
+                <path
+                  d={`M -23 11 L -35 ${29 * wingRollScale} M -17 12 L 5 10`}
+                  fill="none"
+                  stroke="#FCA5A5"
+                  strokeOpacity="0.72"
+                  strokeWidth="0.9"
+                />
+                <path d="M -39 31 L -25 34" stroke="#7F1D1D" strokeWidth="1.2" />
+
+                {/* Red/green navigation lights */}
                 <circle
-                  cx="-12"
-                  cy={22 * wingRollScale}
+                  cx="-2"
+                  cy={-39 * wingRollScale}
+                  r="2.5"
+                  fill="#EF4444"
+                  fillOpacity={0.45 + 0.55 * Math.abs(Math.sin(animTimeMs * 0.014))}
+                />
+                <circle
+                  cx="-37"
+                  cy={31 * wingRollScale}
                   r="2.4"
                   fill="#4ADE80"
                   fillOpacity={0.45 + 0.55 * Math.abs(Math.sin(animTimeMs * 0.014))}
                 />
 
-                {/* Chrome Nose Spinner Cone */}
+                {/* Chrome spinner and two-blade propeller */}
                 <path
-                  d="M 36 -3.5 L 46 2 L 36 6.5 Z"
+                  d="M 48 0 L 58 3 L 48 6 Z"
                   fill="#E2E8F0"
-                  stroke="#0F172A"
+                  stroke="#334155"
                   strokeWidth="1"
                 />
-
-                {/* High-Speed Dual-Phase Blurred Propeller Disc & Blades */}
-                <g transform="translate(43, 1.5)">
-                  <ellipse
-                    cx="0"
-                    cy="0"
-                    rx="3.4"
-                    ry="19.5"
-                    fill="#F8FAFC"
-                    fillOpacity={isRunning ? 0.36 : 0.2}
-                  />
-                  <ellipse
-                    cx="0"
-                    cy="0"
-                    rx="1.6"
-                    ry={Math.max(2.5, Math.abs(propSpinScale) * 18.5)}
-                    fill="#FFFFFF"
-                    fillOpacity="0.92"
-                  />
-                  <ellipse
-                    cx="0"
-                    cy="0"
-                    rx="1.2"
-                    ry={Math.max(2, Math.abs(propSecondaryScale) * 15)}
-                    fill="#CBD5E1"
-                    fillOpacity="0.65"
-                  />
+                <g transform={`translate(57, 3) rotate(${propellerRotationDeg})`}>
+                  <ellipse cx="0" cy="0" rx="2.2" ry="17" fill="#E2E8F0" fillOpacity={isRunning ? 0.35 : 0.12} />
+                  <path d="M -1 -15 Q 2 -18 4 -14 L 2 -3 L -1 -3 Z" fill="#CBD5E1" stroke="#475569" strokeWidth="0.6" />
+                  <path d="M 1 15 Q -2 18 -4 14 L -2 3 L 1 3 Z" fill="#CBD5E1" stroke="#475569" strokeWidth="0.6" />
+                  <circle cx="0" cy="0" r="3" fill="#F8FAFC" stroke="#334155" strokeWidth="0.8" />
                 </g>
               </g>
 
