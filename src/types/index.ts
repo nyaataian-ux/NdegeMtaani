@@ -276,6 +276,7 @@ export type MpesaCallbackOutcome =
   | 'FAILED_OR_CANCELLED'
   | 'AMOUNT_MISMATCH'
   | 'PHONE_MISMATCH'
+  | 'INVALID_REFERENCE'
   | 'MERCHANT_MISMATCH'
   | 'UNKNOWN_REQUEST';
 

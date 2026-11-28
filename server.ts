@@ -7,8 +7,11 @@ import {
   cashoutCrashRoundServer,
   claimAdminPasscodeServer,
   claimMissionRewardServer,
+  dryRunTestCallbackPayloadServer,
   getAdminAuthStatus,
+  getAdminMpesaCallbacks,
   getFootballStateServer,
+  getPaymentCallbackHealth,
   getPaymentGatewayStatusSummary,
   getPublicAppState,
   handleMpesaB2CResultServer,
@@ -183,6 +186,25 @@ async function startServer(): Promise<void> {
     res.json(getPaymentGatewayStatusSummary(extractTrustedRequestOrigin(req)));
   });
 
+  app.get('/api/payments/callback/health', (req, res) => {
+    res.json(getPaymentCallbackHealth(extractTrustedRequestOrigin(req)));
+  });
+
+  app.post('/api/payments/callback/test', (req, res) => {
+    if (isProd) {
+      res.status(403).json({
+        error: 'Simulated test callback endpoint is disabled in production.',
+      });
+      return;
+    }
+    const result = dryRunTestCallbackPayloadServer(req.body);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
   app.get('/api/payments/status/:checkoutRequestId', (req, res) => {
     void handlePaymentStatusLookup(req, res);
   });
@@ -196,10 +218,28 @@ async function startServer(): Promise<void> {
     const tokenFromHeader = req.header('x-mpesa-callback-token') ?? undefined;
     const check = verifyCallbackToken(tokenFromQuery || tokenFromHeader);
     if (!check.configured) {
+      console.warn(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          component: 'mpesa-daraja',
+          event: 'mpesa_callback_rejected',
+          reason: 'secret_not_configured',
+          path: req.path,
+        })
+      );
       res.status(503).json({ error: 'M-Pesa callback secret is not configured.' });
       return;
     }
     if (!check.valid) {
+      console.warn(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          component: 'mpesa-daraja',
+          event: 'mpesa_callback_rejected',
+          reason: 'invalid_callback_token',
+          path: req.path,
+        })
+      );
       res.status(403).json({ error: 'Invalid M-Pesa callback token.' });
       return;
     }
@@ -216,7 +256,12 @@ async function startServer(): Promise<void> {
       res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
     } catch (error) {
       console.error(
-        `[M-Pesa] Unexpected callback processing error: ${error instanceof Error ? error.message : 'unknown'}`
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          component: 'mpesa-daraja',
+          event: 'mpesa_callback_error',
+          error: error instanceof Error ? error.message : 'unknown',
+        })
       );
       res.status(500).json({ ResultCode: 1, ResultDesc: 'Callback processing error' });
     }
@@ -345,6 +390,10 @@ async function startServer(): Promise<void> {
 
   app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
     res.json(buildAdminOverview(extractTrustedRequestOrigin(req)));
+  });
+
+  app.get('/api/admin/mpesa/callbacks', requireAdminAuth, (_req, res) => {
+    res.json({ callbacks: getAdminMpesaCallbacks() });
   });
 
   app.post('/api/admin/mpesa/test-auth', requireAdminAuth, async (req, res) => {

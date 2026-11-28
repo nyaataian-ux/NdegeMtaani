@@ -75,10 +75,10 @@ function isPlaceholderEnvValue(val: string): boolean {
   );
 }
 
-function isValidCloudRunHttpsOrigin(origin: string | undefined): string | null {
+function isValidHostedHttpsOrigin(origin: string | undefined): string | null {
   if (!origin) return null;
   const trimmed = origin.trim().replace(/\/+$/, '');
-  if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/i.test(trimmed)) {
+  if (/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:run\.app|ai\.studio)$/i.test(trimmed)) {
     return trimmed;
   }
   return null;
@@ -92,7 +92,7 @@ function resolveHttpsUrl(
   const cleanExplicit = isPlaceholderEnvValue(explicitUrl) ? '' : explicitUrl.trim();
   const appUrl = envValue('APP_URL');
   const cleanAppUrl = isPlaceholderEnvValue(appUrl) ? '' : appUrl.trim().replace(/\/+$/, '');
-  const safeOrigin = isValidCloudRunHttpsOrigin(requestOrigin);
+  const safeOrigin = isValidHostedHttpsOrigin(requestOrigin);
 
   const candidates = [
     cleanExplicit,
@@ -286,7 +286,13 @@ async function getDarajaAccessToken(): Promise<string> {
 
   if (!response.ok || !payload.access_token) {
     console.warn(
-      `[M-Pesa] Daraja OAuth rejected (env=${environment}, status=${response.status})`
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        component: 'mpesa-daraja',
+        event: 'mpesa_oauth_rejected',
+        environment,
+        httpStatus: response.status,
+      })
     );
     throw new Error(
       payload.errorMessage || `Safaricom Daraja OAuth failed (${response.status}).`
@@ -409,7 +415,15 @@ export async function initiateStkPush(params: {
 
   if (!response.ok || data.ResponseCode !== '0' || !data.CheckoutRequestID) {
     console.warn(
-      `[M-Pesa] STK Push rejected (env=${status.environment}, status=${response.status}, responseCode=${String(data.ResponseCode ?? 'none')})`
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        component: 'mpesa-daraja',
+        event: 'mpesa_stk_push_rejected',
+        environment: status.environment,
+        httpStatus: response.status,
+        responseCode: data.ResponseCode ?? null,
+        maskedPhone: maskKenyanMsisdn(params.msisdn),
+      })
     );
     throw new Error(
       data.errorMessage ||
@@ -419,7 +433,17 @@ export async function initiateStkPush(params: {
   }
 
   console.info(
-    `[M-Pesa] STK Push accepted (env=${status.environment}, checkoutRequestId=${data.CheckoutRequestID}, merchantRequestId=${data.MerchantRequestID || 'n/a'}, amount=${Math.round(params.amount)}, phone=${maskKenyanMsisdn(params.msisdn)})`
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      component: 'mpesa-daraja',
+      event: 'mpesa_stk_push_accepted',
+      environment: status.environment,
+      checkoutRequestId: data.CheckoutRequestID,
+      merchantRequestId: data.MerchantRequestID || null,
+      amount: Math.round(params.amount),
+      maskedPhone: maskKenyanMsisdn(params.msisdn),
+      callbackUrl: status.callbackUrlDisplay,
+    })
   );
 
   return {

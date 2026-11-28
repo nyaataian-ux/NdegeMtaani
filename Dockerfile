@@ -13,6 +13,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8080
+ENV MPESA_CALLBACK_URL=https://bet-mtaani.ai.studio/api/payments/callback
 
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund

@@ -1273,6 +1273,24 @@ export async function initiateMpesaStkDepositServer(
   }
 }
 
+function logStructuredMpesaEvent(
+  level: 'info' | 'warn',
+  event: string,
+  details: Record<string, string | number | boolean | null | undefined>
+): void {
+  const payload = JSON.stringify({
+    timestamp: new Date().toISOString(),
+    component: 'mpesa-daraja',
+    event,
+    ...details,
+  });
+  if (level === 'warn') {
+    console.warn(payload);
+  } else {
+    console.info(payload);
+  }
+}
+
 function recordCallbackAudit(
   state: PersistedServerState,
   entry: Omit<MpesaCallbackRecord, 'id' | 'receivedAt'>,
@@ -1386,6 +1404,68 @@ function finalizeMpesaDepositSuccess(params: {
         wallet: cachedState.wallet,
       };
     }
+
+    const receipt = params.mpesaReceiptNumber?.trim() ?? '';
+    if (!/^[A-Z0-9_-]{6,32}$/i.test(receipt)) {
+      const failedRecord: MpesaDepositRecord = {
+        ...existing,
+        status: 'FAILED',
+        resultCode: -3,
+        resultDesc: 'Callback missing valid MpesaReceiptNumber reference.',
+        transactionDate: params.transactionDate ?? existing.transactionDate ?? null,
+        callbackReceivedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const nextDeposits = [...cachedState.mpesaDeposits];
+      nextDeposits[index] = failedRecord;
+      const nextMsisdnMap = { ...cachedState.mpesaDepositMsisdnById };
+      delete nextMsisdnMap[existing.checkoutRequestId];
+      persistAndUpdate({
+        ...cachedState,
+        mpesaDeposits: nextDeposits,
+        mpesaDepositMsisdnById: nextMsisdnMap,
+      });
+      return {
+        updated: true,
+        outcome: 'INVALID_REFERENCE',
+        deposit: failedRecord,
+        wallet: cachedState.wallet,
+      };
+    }
+
+    const duplicateReceipt = cachedState.mpesaDeposits.some(
+      (d) =>
+        d.checkoutRequestId !== existing.checkoutRequestId &&
+        d.status === 'COMPLETED' &&
+        d.mpesaReceiptNumber?.toUpperCase() === receipt.toUpperCase()
+    );
+    if (duplicateReceipt) {
+      const failedRecord: MpesaDepositRecord = {
+        ...existing,
+        status: 'FAILED',
+        resultCode: -4,
+        resultDesc: 'Duplicate MpesaReceiptNumber rejected.',
+        mpesaReceiptNumber: receipt,
+        transactionDate: params.transactionDate ?? existing.transactionDate ?? null,
+        callbackReceivedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const nextDeposits = [...cachedState.mpesaDeposits];
+      nextDeposits[index] = failedRecord;
+      const nextMsisdnMap = { ...cachedState.mpesaDepositMsisdnById };
+      delete nextMsisdnMap[existing.checkoutRequestId];
+      persistAndUpdate({
+        ...cachedState,
+        mpesaDeposits: nextDeposits,
+        mpesaDepositMsisdnById: nextMsisdnMap,
+      });
+      return {
+        updated: true,
+        outcome: 'DUPLICATE_IGNORED',
+        deposit: failedRecord,
+        wallet: cachedState.wallet,
+      };
+    }
   }
 
   const creditRes = applyMpesaDeposit(cachedState.wallet, {
@@ -1434,6 +1514,148 @@ function finalizeMpesaDepositSuccess(params: {
     outcome: 'CREDITED',
     deposit: completedRecord,
     wallet: nextState.wallet,
+  };
+}
+
+export function getPaymentCallbackHealth(requestOrigin?: string): {
+  ok: boolean;
+  endpoint: string;
+  acceptsMethod: 'POST';
+  contentType: 'application/json';
+  environment: 'sandbox' | 'production';
+  callbackSecretConfigured: boolean;
+  callbackUrlReady: boolean;
+  callbackUrl: string | null;
+  shortcodeFormatValid: boolean;
+  totalCallbacksReceived: number;
+  lastCallbackAt: string | null;
+} {
+  const status = getMpesaDarajaStatus(requestOrigin);
+  const rawShortcode = process.env.MPESA_SHORTCODE?.trim() ?? '';
+  return {
+    ok: status.callbackSecretConfigured && status.callbackUrlReady,
+    endpoint: '/api/payments/callback',
+    acceptsMethod: 'POST',
+    contentType: 'application/json',
+    environment: status.environment,
+    callbackSecretConfigured: status.callbackSecretConfigured,
+    callbackUrlReady: status.callbackUrlReady,
+    callbackUrl: status.callbackUrlDisplay ?? null,
+    shortcodeFormatValid: /^\d{5,7}$/.test(rawShortcode),
+    totalCallbacksReceived: cachedState.mpesaCallbacks.length,
+    lastCallbackAt: cachedState.mpesaCallbacks[0]?.receivedAt ?? null,
+  };
+}
+
+export function getAdminMpesaCallbacks(): MpesaCallbackRecord[] {
+  return cachedState.mpesaCallbacks;
+}
+
+export function dryRunTestCallbackPayloadServer(payload: unknown): {
+  ok: boolean;
+  simulated: true;
+  genuinePayment: false;
+  walletCredited: false;
+  error?: string;
+  parsed?: {
+    merchantRequestId: string;
+    checkoutRequestId: string;
+    resultCode: number;
+    resultDesc: string;
+    amount: number | null;
+    mpesaReceiptNumber: string | null;
+    transactionDate: string | null;
+    maskedPhone: string | null;
+  };
+  validationPreview?: {
+    matchedDepositId: string | null;
+    depositStatus: string | null;
+    wouldOutcome: MpesaCallbackOutcome;
+  };
+} {
+  const parsed = parseStkCallbackPayload(payload);
+  if (!parsed) {
+    logStructuredMpesaEvent('warn', 'mpesa_simulated_callback_invalid', {
+      simulated: true,
+      genuinePayment: false,
+    });
+    return {
+      ok: false,
+      simulated: true,
+      genuinePayment: false,
+      walletCredited: false,
+      error: 'Invalid Safaricom STK callback JSON structure (missing Body.stkCallback).',
+    };
+  }
+
+  const maskedPhone = parsed.phoneNumber ? maskKenyanMsisdn(parsed.phoneNumber) : null;
+  const existing = cachedState.mpesaDeposits.find(
+    (d) => d.checkoutRequestId === parsed.checkoutRequestId
+  );
+
+  let wouldOutcome: MpesaCallbackOutcome = 'UNKNOWN_REQUEST';
+  if (existing) {
+    if (
+      existing.merchantRequestId &&
+      parsed.merchantRequestId &&
+      existing.merchantRequestId !== parsed.merchantRequestId
+    ) {
+      wouldOutcome = 'MERCHANT_MISMATCH';
+    } else if (existing.status !== 'PENDING') {
+      wouldOutcome = 'DUPLICATE_IGNORED';
+    } else if (parsed.resultCode !== 0) {
+      wouldOutcome = 'FAILED_OR_CANCELLED';
+    } else if (
+      typeof parsed.amount !== 'number' ||
+      !Number.isFinite(parsed.amount) ||
+      Math.round(parsed.amount) !== existing.amount
+    ) {
+      wouldOutcome = 'AMOUNT_MISMATCH';
+    } else {
+      const expectedMsisdn = cachedState.mpesaDepositMsisdnById[existing.checkoutRequestId];
+      if (expectedMsisdn && !doesCallbackPhoneMatch(expectedMsisdn, parsed.phoneNumber)) {
+        wouldOutcome = 'PHONE_MISMATCH';
+      } else if (
+        !parsed.mpesaReceiptNumber ||
+        !/^[A-Z0-9_-]{6,32}$/i.test(parsed.mpesaReceiptNumber)
+      ) {
+        wouldOutcome = 'INVALID_REFERENCE';
+      } else {
+        wouldOutcome = 'CREDITED';
+      }
+    }
+  }
+
+  logStructuredMpesaEvent('info', 'mpesa_simulated_callback_tested', {
+    simulated: true,
+    genuinePayment: false,
+    checkoutRequestId: parsed.checkoutRequestId,
+    merchantRequestId: parsed.merchantRequestId || null,
+    resultCode: parsed.resultCode,
+    wouldOutcome,
+    maskedPhone,
+  });
+
+  return {
+    ok: true,
+    simulated: true,
+    genuinePayment: false,
+    walletCredited: false,
+    parsed: {
+      merchantRequestId: parsed.merchantRequestId,
+      checkoutRequestId: parsed.checkoutRequestId,
+      resultCode: parsed.resultCode,
+      resultDesc: parsed.resultDesc,
+      amount: parsed.amount,
+      mpesaReceiptNumber: parsed.mpesaReceiptNumber,
+      transactionDate: parsed.transactionDate,
+      maskedPhone,
+    },
+    validationPreview: {
+      matchedDepositId: existing?.id ?? null,
+      depositStatus: existing?.status ?? null,
+      wouldOutcome,
+    },
   };
 }
 
@@ -1492,9 +1714,13 @@ export async function refreshMpesaStkStatusServer(
           source: 'STK_QUERY',
         });
         if (finalized.deposit) {
-          console.info(
-            `[M-Pesa] STK Query confirmed checkoutRequestId=${checkoutRequestId} outcome=${finalized.outcome} amount=${finalized.deposit.amount}`
-          );
+          logStructuredMpesaEvent('info', 'mpesa_stk_query_confirmed', {
+            checkoutRequestId,
+            merchantRequestId: existing.merchantRequestId || null,
+            resultCode: queried.resultCode,
+            outcome: finalized.outcome,
+            amount: finalized.deposit.amount,
+          });
           return {
             ok: true,
             deposit: finalized.deposit,
@@ -1523,9 +1749,12 @@ export async function refreshMpesaStkStatusServer(
             mpesaDeposits: nextDeposits,
             mpesaDepositMsisdnById: nextMsisdnMap,
           });
-          console.info(
-            `[M-Pesa] STK Query settled non-credit checkoutRequestId=${checkoutRequestId} status=${queried.state} resultCode=${String(queried.resultCode)}`
-          );
+          logStructuredMpesaEvent('info', 'mpesa_stk_query_settled_non_credit', {
+            checkoutRequestId,
+            merchantRequestId: existing.merchantRequestId || null,
+            resultCode: queried.resultCode,
+            status: queried.state,
+          });
           return {
             ok: true,
             deposit: updatedRecord,
@@ -1535,9 +1764,10 @@ export async function refreshMpesaStkStatusServer(
         }
       }
     } catch (error) {
-      console.warn(
-        `[M-Pesa] STK Query transient error checkoutRequestId=${checkoutRequestId}: ${error instanceof Error ? error.message : 'unknown'}`
-      );
+      logStructuredMpesaEvent('warn', 'mpesa_stk_query_error', {
+        checkoutRequestId,
+        error: error instanceof Error ? error.message : 'unknown',
+      });
     }
   }
 
@@ -1560,7 +1790,9 @@ export function handleMpesaStkCallbackServer(payload: unknown): {
 } {
   const parsed = parseStkCallbackPayload(payload);
   if (!parsed) {
-    console.warn('[M-Pesa] Rejected malformed STK callback payload.');
+    logStructuredMpesaEvent('warn', 'mpesa_callback_malformed', {
+      status: 'REJECTED_MALFORMED',
+    });
     return { accepted: false, reason: 'Invalid STK callback payload.' };
   }
 
@@ -1571,9 +1803,13 @@ export function handleMpesaStkCallbackServer(payload: unknown): {
     (d) => d.checkoutRequestId === parsed.checkoutRequestId
   );
   if (index === -1) {
-    console.warn(
-      `[M-Pesa] Callback ignored for unknown checkoutRequestId=${parsed.checkoutRequestId} resultCode=${parsed.resultCode}`
-    );
+    logStructuredMpesaEvent('warn', 'mpesa_callback_processed', {
+      checkoutRequestId: parsed.checkoutRequestId,
+      merchantRequestId: parsed.merchantRequestId || null,
+      resultCode: parsed.resultCode,
+      outcome: 'UNKNOWN_REQUEST',
+      maskedPhone: safePhone,
+    });
     persistAndUpdate(
       recordCallbackAudit(
         cachedState,
@@ -1604,9 +1840,13 @@ export function handleMpesaStkCallbackServer(payload: unknown): {
     parsed.merchantRequestId &&
     existing.merchantRequestId !== parsed.merchantRequestId
   ) {
-    console.warn(
-      `[M-Pesa] Callback MerchantRequestID mismatch checkoutRequestId=${parsed.checkoutRequestId}`
-    );
+    logStructuredMpesaEvent('warn', 'mpesa_callback_processed', {
+      checkoutRequestId: parsed.checkoutRequestId,
+      merchantRequestId: parsed.merchantRequestId || null,
+      resultCode: parsed.resultCode,
+      outcome: 'MERCHANT_MISMATCH',
+      maskedPhone: safePhone,
+    });
     persistAndUpdate(
       recordCallbackAudit(
         cachedState,
@@ -1632,9 +1872,14 @@ export function handleMpesaStkCallbackServer(payload: unknown): {
   }
 
   if (existing.status !== 'PENDING') {
-    console.info(
-      `[M-Pesa] Duplicate callback rejected checkoutRequestId=${parsed.checkoutRequestId} currentStatus=${existing.status}`
-    );
+    logStructuredMpesaEvent('info', 'mpesa_callback_processed', {
+      checkoutRequestId: parsed.checkoutRequestId,
+      merchantRequestId: parsed.merchantRequestId || null,
+      resultCode: parsed.resultCode,
+      outcome: 'DUPLICATE_IGNORED',
+      currentStatus: existing.status,
+      maskedPhone: safePhone ?? existing.maskedPhone,
+    });
     persistAndUpdate(
       recordCallbackAudit(
         cachedState,
@@ -1692,15 +1937,15 @@ export function handleMpesaStkCallbackServer(payload: unknown): {
       )
     );
 
-    if (finalized.outcome === 'CREDITED') {
-      console.info(
-        `[M-Pesa] Callback credited wallet checkoutRequestId=${parsed.checkoutRequestId} receipt=${parsed.mpesaReceiptNumber || 'n/a'} amount=${existing.amount} phone=${existing.maskedPhone}`
-      );
-    } else {
-      console.warn(
-        `[M-Pesa] Callback credit blocked checkoutRequestId=${parsed.checkoutRequestId} outcome=${finalized.outcome}`
-      );
-    }
+    logStructuredMpesaEvent(finalized.outcome === 'CREDITED' ? 'info' : 'warn', 'mpesa_callback_processed', {
+      checkoutRequestId: parsed.checkoutRequestId,
+      merchantRequestId: parsed.merchantRequestId || null,
+      resultCode: parsed.resultCode,
+      outcome: finalized.outcome,
+      amount: existing.amount,
+      receipt: parsed.mpesaReceiptNumber || null,
+      maskedPhone: existing.maskedPhone,
+    });
 
     return {
       accepted: true,
@@ -1746,9 +1991,14 @@ export function handleMpesaStkCallbackServer(payload: unknown): {
       receivedAt
     )
   );
-  console.info(
-    `[M-Pesa] Callback settled non-credit checkoutRequestId=${parsed.checkoutRequestId} status=${nextStatus} resultCode=${parsed.resultCode}`
-  );
+  logStructuredMpesaEvent('info', 'mpesa_callback_processed', {
+    checkoutRequestId: parsed.checkoutRequestId,
+    merchantRequestId: parsed.merchantRequestId || null,
+    resultCode: parsed.resultCode,
+    outcome: 'FAILED_OR_CANCELLED',
+    depositStatus: nextStatus,
+    maskedPhone: safePhone ?? existing.maskedPhone,
+  });
   return { accepted: true, outcome: 'FAILED_OR_CANCELLED' };
 }
 

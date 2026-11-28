@@ -8,6 +8,8 @@ import {
   verifyCallbackToken,
 } from './mpesaDaraja.ts';
 import {
+  dryRunTestCallbackPayloadServer,
+  getPaymentCallbackHealth,
   getPaymentGatewayStatusSummary,
   getPublicAppState,
   handleMpesaStkCallbackServer,
@@ -81,7 +83,7 @@ describe('Safaricom Daraja M-Pesa Express Sandbox & Callback flow', () => {
     }
   });
 
-  it('derives HTTPS /api/payments/callback URL from trusted Cloud Run origin and rejects untrusted origins', () => {
+  it('derives HTTPS /api/payments/callback URL from trusted Cloud Run or ai.studio origin and honors explicit MPESA_CALLBACK_URL', () => {
     const trustedStatus = getMpesaDarajaStatus(TEST_CLOUD_RUN_ORIGIN);
     expect(trustedStatus.environment).toBe('sandbox');
     expect(trustedStatus.stkConfigured).toBe(true);
@@ -89,6 +91,20 @@ describe('Safaricom Daraja M-Pesa Express Sandbox & Callback flow', () => {
     expect(trustedStatus.callbackUrlDisplay).toBe(
       `${TEST_CLOUD_RUN_ORIGIN}/api/payments/callback`
     );
+
+    const publishedOriginStatus = getMpesaDarajaStatus('https://bet-mtaani.ai.studio');
+    expect(publishedOriginStatus.callbackUrlReady).toBe(true);
+    expect(publishedOriginStatus.callbackUrlDisplay).toBe(
+      'https://bet-mtaani.ai.studio/api/payments/callback'
+    );
+
+    process.env.MPESA_CALLBACK_URL = 'https://bet-mtaani.ai.studio/api/payments/callback';
+    const explicitStatus = getMpesaDarajaStatus('http://127.0.0.1:3000');
+    expect(explicitStatus.callbackUrlReady).toBe(true);
+    expect(explicitStatus.callbackUrlDisplay).toBe(
+      'https://bet-mtaani.ai.studio/api/payments/callback'
+    );
+    delete process.env.MPESA_CALLBACK_URL;
 
     const untrustedHttp = getMpesaDarajaStatus('http://127.0.0.1:3000');
     expect(untrustedHttp.callbackUrlReady).toBe(false);
@@ -467,8 +483,69 @@ describe('Safaricom Daraja M-Pesa Express Sandbox & Callback flow', () => {
     });
     expect(phoneMismatch.outcome).toBe('PHONE_MISMATCH');
 
+    // 5. Callback missing MpesaReceiptNumber reference must be blocked from crediting wallet
+    await initiateMpesaStkDepositServer(150, '0712345678', TEST_CLOUD_RUN_ORIGIN);
+    const missingReceipt = handleMpesaStkCallbackServer({
+      Body: {
+        stkCallback: {
+          MerchantRequestID: 'mr_q_5',
+          CheckoutRequestID: 'co_q_5',
+          ResultCode: 0,
+          ResultDesc: 'Processed',
+          CallbackMetadata: {
+            Item: [
+              { Name: 'Amount', Value: 150 },
+              { Name: 'PhoneNumber', Value: 254712345678 },
+            ],
+          },
+        },
+      },
+    });
+    expect(missingReceipt.outcome).toBe('INVALID_REFERENCE');
+
+    // 6. Duplicate MpesaReceiptNumber across separate checkout requests must be rejected
+    await initiateMpesaStkDepositServer(120, '0712345678', TEST_CLOUD_RUN_ORIGIN);
+    const firstReceiptOk = handleMpesaStkCallbackServer({
+      Body: {
+        stkCallback: {
+          MerchantRequestID: 'mr_q_6',
+          CheckoutRequestID: 'co_q_6',
+          ResultCode: 0,
+          ResultDesc: 'Processed',
+          CallbackMetadata: {
+            Item: [
+              { Name: 'Amount', Value: 120 },
+              { Name: 'MpesaReceiptNumber', Value: 'UNIQUE_RCPT_120' },
+              { Name: 'PhoneNumber', Value: 254712345678 },
+            ],
+          },
+        },
+      },
+    });
+    expect(firstReceiptOk.outcome).toBe('CREDITED');
+
+    await initiateMpesaStkDepositServer(120, '0712345678', TEST_CLOUD_RUN_ORIGIN);
+    const reusedReceipt = handleMpesaStkCallbackServer({
+      Body: {
+        stkCallback: {
+          MerchantRequestID: 'mr_q_7',
+          CheckoutRequestID: 'co_q_7',
+          ResultCode: 0,
+          ResultDesc: 'Processed',
+          CallbackMetadata: {
+            Item: [
+              { Name: 'Amount', Value: 120 },
+              { Name: 'MpesaReceiptNumber', Value: 'UNIQUE_RCPT_120' },
+              { Name: 'PhoneNumber', Value: 254712345678 },
+            ],
+          },
+        },
+      },
+    });
+    expect(reusedReceipt.outcome).toBe('DUPLICATE_IGNORED');
+
     const afterMismatch = getPublicAppState(TEST_CLOUD_RUN_ORIGIN);
-    expect(afterMismatch.wallet.balance).toBe(startBal + 100);
+    expect(afterMismatch.wallet.balance).toBe(startBal + 220);
     expect(
       afterMismatch.mpesaDeposits.find((d) => d.checkoutRequestId === 'co_q_2')?.status
     ).toBe('FAILED');
@@ -478,7 +555,79 @@ describe('Safaricom Daraja M-Pesa Express Sandbox & Callback flow', () => {
     expect(
       afterMismatch.mpesaDeposits.find((d) => d.checkoutRequestId === 'co_q_4')?.status
     ).toBe('FAILED');
+    expect(
+      afterMismatch.mpesaDeposits.find((d) => d.checkoutRequestId === 'co_q_5')?.status
+    ).toBe('FAILED');
+    expect(
+      afterMismatch.mpesaDeposits.find((d) => d.checkoutRequestId === 'co_q_7')?.status
+    ).toBe('FAILED');
 
     vi.useRealTimers();
+  });
+
+  it('provides callback health metadata and keeps dev simulated callbacks strictly isolated from wallet balances', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/oauth/v1/generate')) {
+        return new Response(
+          JSON.stringify({ access_token: 'sandbox_oauth_token_fixture', expires_in: '3599' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('/mpesa/stkpush/v1/processrequest')) {
+        return new Response(
+          JSON.stringify({
+            MerchantRequestID: 'mr_sim_test',
+            CheckoutRequestID: 'co_sim_test',
+            ResponseCode: '0',
+            ResponseDescription: 'Accepted',
+            CustomerMessage: 'Accepted',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }) as typeof fetch;
+
+    const health = getPaymentCallbackHealth('https://bet-mtaani.ai.studio');
+    expect(health.ok).toBe(true);
+    expect(health.endpoint).toBe('/api/payments/callback');
+    expect(health.acceptsMethod).toBe('POST');
+    expect(health.shortcodeFormatValid).toBe(true);
+    expect(health.callbackUrl).toBe('https://bet-mtaani.ai.studio/api/payments/callback');
+
+    await initiateMpesaStkDepositServer(50, '0708374149', 'https://bet-mtaani.ai.studio');
+    const balBeforeSim = getPublicAppState('https://bet-mtaani.ai.studio').wallet.balance;
+
+    const dryRun = dryRunTestCallbackPayloadServer({
+      Body: {
+        stkCallback: {
+          MerchantRequestID: 'mr_sim_test',
+          CheckoutRequestID: 'co_sim_test',
+          ResultCode: 0,
+          ResultDesc: 'Sample Safaricom payload',
+          CallbackMetadata: {
+            Item: [
+              { Name: 'Amount', Value: 50 },
+              { Name: 'MpesaReceiptNumber', Value: 'SIMTEST123' },
+              { Name: 'TransactionDate', Value: 20261128140000 },
+              { Name: 'PhoneNumber', Value: 254708374149 },
+            ],
+          },
+        },
+      },
+    });
+    expect(dryRun.ok).toBe(true);
+    expect(dryRun.simulated).toBe(true);
+    expect(dryRun.genuinePayment).toBe(false);
+    expect(dryRun.walletCredited).toBe(false);
+    expect(dryRun.validationPreview?.wouldOutcome).toBe('CREDITED');
+
+    // Simulated dry-run MUST NOT credit wallet or mark deposit COMPLETED
+    const afterSim = getPublicAppState('https://bet-mtaani.ai.studio');
+    expect(afterSim.wallet.balance).toBe(balBeforeSim);
+    expect(
+      afterSim.mpesaDeposits.find((d) => d.checkoutRequestId === 'co_sim_test')?.status
+    ).toBe('PENDING');
   });
 });

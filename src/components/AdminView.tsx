@@ -1332,39 +1332,48 @@ export function AdminView({
                     </p>
                     {overview.mpesaCallbacks.length === 0 ? (
                       <p className="text-[11px] text-[#6B7280]">
-                        No Safaricom STK callbacks received on <code className="font-mono-tabular">/api/payments/callback</code> yet.
+                        No Safaricom STK callbacks received on{' '}
+                        <code className="font-mono-tabular">/api/payments/callback</code> yet.
                       </p>
                     ) : (
                       <div className="divide-y divide-[#EDF0F4] rounded-lg border border-[#E2E7EE]">
-                        {overview.mpesaCallbacks.slice(0, 6).map((cb) => (
-                          <div
-                            key={cb.id}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
-                          >
-                            <div>
-                              <span className="font-mono-tabular font-bold text-[#111827]">
-                                {cb.amount !== null ? `${cb.amount.toLocaleString()} Ksh` : '—'}
-                              </span>{' '}
-                              <span className="font-mono-tabular text-[#64748B]">
-                                · {cb.maskedPhone || cb.checkoutRequestId}
-                              </span>
-                              {cb.mpesaReceiptNumber && (
-                                <span className="ml-1.5 font-mono-tabular font-bold text-[#159E0D]">
-                                  ({cb.mpesaReceiptNumber})
+                        {overview.mpesaCallbacks.slice(0, 8).map((cb) => (
+                          <div key={cb.id} className="space-y-1 px-3 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-mono-tabular font-bold text-[#111827]">
+                                  {cb.amount !== null ? `${cb.amount.toLocaleString()} Ksh` : '—'}
+                                </span>{' '}
+                                <span className="font-mono-tabular text-[#64748B]">
+                                  · {cb.maskedPhone || 'n/a'}
                                 </span>
-                              )}
+                                {cb.mpesaReceiptNumber && (
+                                  <span className="ml-1.5 font-mono-tabular font-bold text-[#159E0D]">
+                                    ({cb.mpesaReceiptNumber})
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`font-mono-tabular text-[10px] font-bold ${
+                                  cb.outcome === 'CREDITED'
+                                    ? 'text-[#159E0D]'
+                                    : cb.outcome === 'DUPLICATE_IGNORED'
+                                      ? 'text-[#64748B]'
+                                      : 'text-[#DC2626]'
+                                }`}
+                              >
+                                {cb.outcome} (RC {cb.resultCode})
+                              </span>
                             </div>
-                            <span
-                              className={`font-mono-tabular text-[10px] font-bold ${
-                                cb.outcome === 'CREDITED'
-                                  ? 'text-[#159E0D]'
-                                  : cb.outcome === 'DUPLICATE_IGNORED'
-                                    ? 'text-[#64748B]'
-                                    : 'text-[#DC2626]'
-                              }`}
-                            >
-                              {cb.outcome} (RC {cb.resultCode})
-                            </span>
+                            <p className="font-mono-tabular text-[10px] text-[#64748B] break-all">
+                              Checkout: {cb.checkoutRequestId}
+                              {cb.merchantRequestId ? ` · Merchant: ${cb.merchantRequestId}` : ''}
+                              {cb.transactionDate ? ` · TxDate: ${cb.transactionDate}` : ''}
+                            </p>
+                            <p className="text-[10px] text-[#6B7280]">
+                              {new Date(cb.receivedAt).toLocaleString()}
+                              {cb.resultDesc ? ` · ${cb.resultDesc}` : ''}
+                            </p>
                           </div>
                         ))}
                       </div>
