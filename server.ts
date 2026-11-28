@@ -9,21 +9,42 @@ import {
   claimMissionRewardServer,
   getAdminAuthStatus,
   getFootballStateServer,
+  getPaymentGatewayStatusSummary,
   getPublicAppState,
+  handleMpesaB2CResultServer,
+  handleMpesaB2CTimeoutServer,
+  handleMpesaStkCallbackServer,
+  initiateMpesaStkDepositServer,
   loginAdminServer,
   playLottoRoundServer,
   playWheelRoundServer,
   placeFootballBetServer,
+  refreshMpesaStkStatusServer,
   requestWithdrawalServer,
   resetWalletServer,
   reviewWithdrawalAdmin,
   startCrashRoundServer,
+  testMpesaAuthAdmin,
   tickCrashRoundServer,
   topUpDemoServer,
   updateConfigAdmin,
   verifyAdminToken,
 } from './server/spinxStore.ts';
+import {
+  getMpesaDarajaStatus,
+  getMpesaEnvironment,
+  verifyCallbackToken,
+} from './server/mpesaDaraja.ts';
 import type { DemoConfig } from './src/types/index.ts';
+
+function extractTrustedRequestOrigin(req: Request): string | undefined {
+  const forwardedProto = req.header('x-forwarded-proto')?.split(',')[0]?.trim();
+  const proto = forwardedProto || req.protocol;
+  const forwardedHost = req.header('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = forwardedHost || req.get('host')?.trim();
+  if (!proto || !host) return undefined;
+  return `${proto}://${host}`;
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
@@ -66,6 +87,7 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction): void
 
 async function startServer(): Promise<void> {
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
 
@@ -75,9 +97,17 @@ async function startServer(): Promise<void> {
     next();
   });
 
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'bet-mtaani',
+      mpesaEnvironment: getMpesaEnvironment(),
+    });
+  });
+
   // --- Public Demo Player State & Games API ---
-  app.get('/api/state', (_req, res) => {
-    res.json(getPublicAppState());
+  app.get('/api/state', (req, res) => {
+    res.json(getPublicAppState(extractTrustedRequestOrigin(req)));
   });
 
   app.post('/api/wallet/topup', (req, res) => {
@@ -96,7 +126,11 @@ async function startServer(): Promise<void> {
     const amount = Number(req.body?.amount);
     const accountRef =
       typeof req.body?.accountRef === 'string' ? req.body.accountRef : '';
-    const result = requestWithdrawalServer(amount, accountRef);
+    const result = requestWithdrawalServer(
+      amount,
+      accountRef,
+      extractTrustedRequestOrigin(req)
+    );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
@@ -106,6 +140,107 @@ async function startServer(): Promise<void> {
 
   app.post('/api/wallet/reset', (_req, res) => {
     res.json(resetWalletServer());
+  });
+
+  // --- Safaricom M-Pesa Daraja API Routes ---
+  app.get('/api/mpesa/status', (req, res) => {
+    res.json(getMpesaDarajaStatus(extractTrustedRequestOrigin(req)));
+  });
+
+  app.post('/api/mpesa/stkpush', async (req, res) => {
+    const amount = Number(req.body?.amount);
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone : '';
+    const result = await initiateMpesaStkDepositServer(
+      amount,
+      phone,
+      extractTrustedRequestOrigin(req)
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  async function handlePaymentStatusLookup(req: Request, res: Response): Promise<void> {
+    const checkoutRequestId = String(req.params.checkoutRequestId || '').trim();
+    if (!checkoutRequestId || checkoutRequestId.length > 120) {
+      res.status(400).json({ error: 'Invalid CheckoutRequestID.' });
+      return;
+    }
+    const result = await refreshMpesaStkStatusServer(
+      checkoutRequestId,
+      extractTrustedRequestOrigin(req)
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  }
+
+  app.get('/api/payments/status', (req, res) => {
+    res.json(getPaymentGatewayStatusSummary(extractTrustedRequestOrigin(req)));
+  });
+
+  app.get('/api/payments/status/:checkoutRequestId', (req, res) => {
+    void handlePaymentStatusLookup(req, res);
+  });
+
+  app.get('/api/mpesa/stk/status/:checkoutRequestId', (req, res) => {
+    void handlePaymentStatusLookup(req, res);
+  });
+
+  function requireMpesaCallbackSecret(req: Request, res: Response, next: NextFunction): void {
+    const tokenFromQuery = typeof req.query?.token === 'string' ? req.query.token : undefined;
+    const tokenFromHeader = req.header('x-mpesa-callback-token') ?? undefined;
+    const check = verifyCallbackToken(tokenFromQuery || tokenFromHeader);
+    if (!check.configured) {
+      res.status(503).json({ error: 'M-Pesa callback secret is not configured.' });
+      return;
+    }
+    if (!check.valid) {
+      res.status(403).json({ error: 'Invalid M-Pesa callback token.' });
+      return;
+    }
+    next();
+  }
+
+  function handleStkCallbackRoute(req: Request, res: Response): void {
+    try {
+      const outcome = handleMpesaStkCallbackServer(req.body);
+      if (!outcome.accepted) {
+        res.status(400).json({ ResultCode: 1, ResultDesc: outcome.reason ?? 'Rejected' });
+        return;
+      }
+      res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+    } catch (error) {
+      console.error(
+        `[M-Pesa] Unexpected callback processing error: ${error instanceof Error ? error.message : 'unknown'}`
+      );
+      res.status(500).json({ ResultCode: 1, ResultDesc: 'Callback processing error' });
+    }
+  }
+
+  app.post('/api/payments/callback', requireMpesaCallbackSecret, handleStkCallbackRoute);
+  app.post('/api/mpesa/callback', requireMpesaCallbackSecret, handleStkCallbackRoute);
+
+  app.post('/api/mpesa/b2c/result', requireMpesaCallbackSecret, (req, res) => {
+    const outcome = handleMpesaB2CResultServer(req.body);
+    if (!outcome.accepted) {
+      res.status(400).json({ ResultCode: 1, ResultDesc: 'Rejected' });
+      return;
+    }
+    res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  });
+
+  app.post('/api/mpesa/b2c/timeout', requireMpesaCallbackSecret, (req, res) => {
+    const outcome = handleMpesaB2CTimeoutServer(req.body);
+    if (!outcome.accepted) {
+      res.status(400).json({ ResultCode: 1, ResultDesc: 'Rejected' });
+      return;
+    }
+    res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
   });
 
   app.post('/api/games/wheel/spin', (req, res) => {
@@ -208,11 +343,16 @@ async function startServer(): Promise<void> {
     res.json({ token: result.token });
   });
 
-  app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
-    res.json(buildAdminOverview());
+  app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
+    res.json(buildAdminOverview(extractTrustedRequestOrigin(req)));
   });
 
-  app.post('/api/admin/withdrawals/:id/review', requireAdminAuth, (req, res) => {
+  app.post('/api/admin/mpesa/test-auth', requireAdminAuth, async (req, res) => {
+    const result = await testMpesaAuthAdmin(extractTrustedRequestOrigin(req));
+    res.json(result);
+  });
+
+  app.post('/api/admin/withdrawals/:id/review', requireAdminAuth, async (req, res) => {
     const id = String(req.params.id || '');
     const action = req.body?.action;
     if (action !== 'APPROVE' && action !== 'REJECT') {
@@ -221,7 +361,12 @@ async function startServer(): Promise<void> {
     }
     const adminNote =
       typeof req.body?.adminNote === 'string' ? req.body.adminNote : undefined;
-    const result = reviewWithdrawalAdmin(id, action, adminNote);
+    const result = await reviewWithdrawalAdmin(
+      id,
+      action,
+      adminNote,
+      extractTrustedRequestOrigin(req)
+    );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
@@ -239,7 +384,11 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Missing config payload.' });
       return;
     }
-    const result = updateConfigAdmin(nextConfig, summary);
+    const result = updateConfigAdmin(
+      nextConfig,
+      summary,
+      extractTrustedRequestOrigin(req)
+    );
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
@@ -247,9 +396,13 @@ async function startServer(): Promise<void> {
     res.json(result.overview);
   });
 
-  app.post('/api/admin/wallet/reset', requireAdminAuth, (_req, res) => {
+  app.post('/api/admin/wallet/reset', requireAdminAuth, (req, res) => {
     resetWalletServer();
-    res.json(buildAdminOverview());
+    res.json(buildAdminOverview(extractTrustedRequestOrigin(req)));
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   // --- Frontend Dev / Static Hosting ---
@@ -267,6 +420,23 @@ async function startServer(): Promise<void> {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      if (req.path.startsWith('/api/payments/callback') || req.path.startsWith('/api/mpesa/')) {
+        res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid JSON payload' });
+        return;
+      }
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    console.error(
+      `[Server] Request error on ${req.method} ${req.path}: ${err instanceof Error ? err.message : 'unknown'}`
+    );
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  });
 
   advanceFootballServer();
   setInterval(() => {

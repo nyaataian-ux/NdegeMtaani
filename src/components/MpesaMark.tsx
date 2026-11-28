@@ -2,15 +2,18 @@ interface MpesaMarkProps {
   tone?: 'light' | 'dark';
   size?: 'compact' | 'standard';
   showDemoTag?: boolean;
+  tagLabel?: string;
 }
 
 export function MpesaMark({
   tone = 'light',
   size = 'standard',
   showDemoTag = false,
+  tagLabel,
 }: MpesaMarkProps) {
   const isDark = tone === 'dark';
   const isCompact = size === 'compact';
+  const resolvedTag = tagLabel ?? (showDemoTag ? 'SIMULATED' : undefined);
 
   return (
     <span className="inline-flex items-center gap-2 shrink-0 select-none">
@@ -66,13 +69,13 @@ export function MpesaMark({
         </text>
       </svg>
 
-      {showDemoTag && (
+      {resolvedTag && (
         <span
           className={`font-mono-tabular text-[10px] font-bold tracking-[0.06em] uppercase ${
             isDark ? 'text-[#94A3B8]' : 'text-[#64748B]'
           }`}
         >
-          SIMULATED
+          {resolvedTag}
         </span>
       )}
     </span>

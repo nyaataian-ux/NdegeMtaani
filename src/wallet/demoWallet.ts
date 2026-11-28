@@ -12,6 +12,8 @@ export const DEFAULT_INITIAL_CREDITS = 10_000;
 export const MIN_DEMO_STAKE = 10;
 export const MIN_SIMULATED_TOPUP = 10;
 export const MAX_SIMULATED_TOPUP = 100_000;
+export const MIN_MPESA_DEPOSIT = 1;
+export const MAX_MPESA_DEPOSIT = 150_000;
 export const MIN_SIMULATED_WITHDRAWAL = 100;
 
 export interface StakeValidationResult {
@@ -125,6 +127,64 @@ export function applySimulatedTopUp(
     amount,
     balanceAfter: nextBalance,
     description: `Simulated Ksh top-up (+${amount.toLocaleString()} Ksh${suffix})`,
+  });
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      balance: nextBalance,
+      ledger: [...state.ledger, entry],
+    },
+  };
+}
+
+/**
+ * Credits a confirmed M-Pesa STK Push deposit atomically and idempotently by CheckoutRequestID.
+ */
+export function applyMpesaDeposit(
+  state: WalletState,
+  params: {
+    checkoutRequestId: string;
+    amount: number;
+    mpesaReceiptNumber?: string | null;
+    maskedPhone: string;
+    timestamp?: string;
+  }
+): { ok: true; state: WalletState } | { ok: false; error: string } {
+  const { checkoutRequestId, amount, mpesaReceiptNumber, maskedPhone, timestamp } = params;
+  if (!checkoutRequestId || typeof checkoutRequestId !== 'string') {
+    return { ok: false, error: 'Missing CheckoutRequestID.' };
+  }
+  if (
+    typeof amount !== 'number' ||
+    !Number.isInteger(amount) ||
+    amount < MIN_MPESA_DEPOSIT ||
+    amount > MAX_MPESA_DEPOSIT
+  ) {
+    return {
+      ok: false,
+      error: `M-Pesa deposit amount must be a whole number between ${MIN_MPESA_DEPOSIT} and ${MAX_MPESA_DEPOSIT.toLocaleString()} Ksh.`,
+    };
+  }
+  if (
+    state.ledger.some(
+      (e) => e.roundId === checkoutRequestId && e.type === 'MPESA_DEPOSIT'
+    )
+  ) {
+    return { ok: false, error: 'Duplicate M-Pesa deposit credit blocked.' };
+  }
+
+  const authoritativeBalance = computeBalanceFromLedger(state.ledger);
+  const nextBalance = authoritativeBalance + amount;
+  const receiptPart = mpesaReceiptNumber ? ` · Receipt ${mpesaReceiptNumber}` : '';
+  const entry = createLedgerEntry({
+    roundId: checkoutRequestId,
+    type: 'MPESA_DEPOSIT',
+    amount,
+    balanceAfter: nextBalance,
+    description: `M-Pesa STK deposit (+${amount.toLocaleString()} Ksh · ${maskedPhone}${receiptPart})`,
+    timestamp,
   });
 
   return {
@@ -290,6 +350,55 @@ export function resolveSimulatedWithdrawal(
       status: 'REJECTED',
       reviewedAt: nowIso,
       adminNote: cleanNote ?? 'Rejected & refunded to player Ksh wallet',
+    },
+  };
+}
+
+/**
+ * Refunds an approved B2C withdrawal back to the player's ledger if Safaricom B2C fails or times out.
+ * Idempotent on `${request.roundId}_refund`.
+ */
+export function refundFailedB2CWithdrawal(
+  state: WalletState,
+  request: SimulatedWithdrawalRequest,
+  reason: string
+): { ok: true; state: WalletState; request: SimulatedWithdrawalRequest } | { ok: false; error: string } {
+  const refundRoundId = `${request.roundId}_refund`;
+  if (
+    state.ledger.some(
+      (e) => e.roundId === refundRoundId && e.type === 'SIMULATED_WITHDRAWAL_REFUND'
+    )
+  ) {
+    return { ok: false, error: 'Withdrawal refund already processed.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const authoritativeBalance = computeBalanceFromLedger(state.ledger);
+  const nextBalance = authoritativeBalance + request.amount;
+  const cleanReason = reason.trim().slice(0, 120) || 'M-Pesa B2C disbursement failed';
+
+  const refundEntry = createLedgerEntry({
+    roundId: refundRoundId,
+    type: 'SIMULATED_WITHDRAWAL_REFUND',
+    amount: request.amount,
+    balanceAfter: nextBalance,
+    description: `M-Pesa B2C reversal (+${request.amount.toLocaleString()} Ksh · ${cleanReason})`,
+    timestamp: nowIso,
+  });
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      balance: nextBalance,
+      ledger: [...state.ledger, refundEntry],
+    },
+    request: {
+      ...request,
+      status: 'REJECTED',
+      b2cStatus: 'FAILED',
+      reviewedAt: nowIso,
+      adminNote: `M-Pesa B2C failed (${cleanReason}) — refunded`,
     },
   };
 }

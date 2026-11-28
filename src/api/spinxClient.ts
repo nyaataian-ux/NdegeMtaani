@@ -9,6 +9,9 @@ import type {
   FootballStateSnapshot,
   MissionId,
   MissionsSnapshot,
+  MpesaCallbackRecord,
+  MpesaDarajaStatus,
+  MpesaDepositRecord,
   SimulatedWithdrawalRequest,
   WalletState,
 } from '../types';
@@ -33,6 +36,8 @@ export interface AppBootstrapState {
   config: DemoConfig;
   configLogs: ConfigChangeLog[];
   withdrawals: SimulatedWithdrawalRequest[];
+  mpesaDeposits: MpesaDepositRecord[];
+  mpesaStatus: MpesaDarajaStatus;
   activeCrash: PublicCrashRound | null;
   missions: MissionsSnapshot;
   football: FootballStateSnapshot;
@@ -114,6 +119,43 @@ export function postResetWallet(): Promise<{
   withdrawals: SimulatedWithdrawalRequest[];
 }> {
   return apiRequest('/api/wallet/reset', { method: 'POST' });
+}
+
+export function fetchMpesaStatus(): Promise<MpesaDarajaStatus> {
+  return apiRequest('/api/mpesa/status');
+}
+
+export function postMpesaStkPush(
+  amount: number,
+  phone: string
+): Promise<{
+  ok: true;
+  deposit: MpesaDepositRecord;
+  wallet: WalletState;
+}> {
+  return apiRequest('/api/mpesa/stkpush', {
+    method: 'POST',
+    body: JSON.stringify({ amount, phone }),
+  });
+}
+
+export function fetchPaymentStatusSummary(): Promise<{
+  daraja: MpesaDarajaStatus;
+  recentDeposits: MpesaDepositRecord[];
+  recentCallbacks: MpesaCallbackRecord[];
+}> {
+  return apiRequest('/api/payments/status');
+}
+
+export function fetchMpesaStkStatus(checkoutRequestId: string): Promise<{
+  ok: true;
+  deposit: MpesaDepositRecord;
+  lastCallback?: MpesaCallbackRecord | null;
+  wallet: WalletState;
+}> {
+  return apiRequest(
+    `/api/payments/status/${encodeURIComponent(checkoutRequestId)}`
+  );
 }
 
 export function postSpinWheel(
@@ -263,4 +305,12 @@ export function putAdminConfig(
 
 export function postAdminWalletReset(adminToken: string): Promise<AdminOverviewData> {
   return apiRequest('/api/admin/wallet/reset', { method: 'POST' }, adminToken);
+}
+
+export function postAdminMpesaTestAuth(adminToken: string): Promise<{
+  ok: boolean;
+  environment: 'sandbox' | 'production';
+  message: string;
+}> {
+  return apiRequest('/api/admin/mpesa/test-auth', { method: 'POST' }, adminToken);
 }

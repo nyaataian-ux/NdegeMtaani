@@ -170,6 +170,7 @@ export type LedgerTransactionType =
   | 'DEMO_RETURN'
   | 'DEMO_RESET'
   | 'SIMULATED_TOPUP'
+  | 'MPESA_DEPOSIT'
   | 'SIMULATED_WITHDRAWAL_HOLD'
   | 'SIMULATED_WITHDRAWAL_REFUND'
   | 'MISSION_BONUS';
@@ -250,6 +251,60 @@ export interface WalletState {
   activity: ActivityRecord[];
 }
 
+export type MpesaDepositStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
+
+export interface MpesaDepositRecord {
+  id: string;
+  checkoutRequestId: string;
+  merchantRequestId: string;
+  amount: number;
+  maskedPhone: string;
+  status: MpesaDepositStatus;
+  mpesaReceiptNumber: string | null;
+  transactionDate?: string | null;
+  callbackReceivedAt?: string | null;
+  resultCode: number | null;
+  resultDesc: string | null;
+  customerMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MpesaCallbackOutcome =
+  | 'CREDITED'
+  | 'DUPLICATE_IGNORED'
+  | 'FAILED_OR_CANCELLED'
+  | 'AMOUNT_MISMATCH'
+  | 'PHONE_MISMATCH'
+  | 'MERCHANT_MISMATCH'
+  | 'UNKNOWN_REQUEST';
+
+export interface MpesaCallbackRecord {
+  id: string;
+  merchantRequestId: string;
+  checkoutRequestId: string;
+  resultCode: number;
+  resultDesc: string;
+  mpesaReceiptNumber: string | null;
+  amount: number | null;
+  transactionDate: string | null;
+  maskedPhone: string | null;
+  outcome: MpesaCallbackOutcome;
+  receivedAt: string;
+}
+
+export interface MpesaDarajaStatus {
+  environment: 'sandbox' | 'production';
+  stkConfigured: boolean;
+  b2cConfigured: boolean;
+  callbackSecretConfigured: boolean;
+  callbackUrlReady: boolean;
+  callbackUrlDisplay?: string | null;
+  shortcodeMasked: string | null;
+  missingStkVars: string[];
+  missingB2cVars: string[];
+}
+
 export type SimulatedWithdrawalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface SimulatedWithdrawalRequest {
@@ -261,6 +316,11 @@ export interface SimulatedWithdrawalRequest {
   createdAt: string;
   reviewedAt: string | null;
   adminNote: string | null;
+  payoutChannel?: 'MPESA_B2C' | 'DEMO';
+  b2cStatus?: 'NOT_SENT' | 'SUBMITTED' | 'COMPLETED' | 'FAILED' | null;
+  mpesaConversationId?: string | null;
+  mpesaOriginatorConversationId?: string | null;
+  mpesaTransactionId?: string | null;
 }
 
 export interface DemoConfig {
@@ -315,6 +375,9 @@ export interface AdminOverviewData {
   gameBreakdown: AdminGameBreakdown[];
   wallet: WalletState;
   withdrawals: SimulatedWithdrawalRequest[];
+  mpesaDeposits: MpesaDepositRecord[];
+  mpesaCallbacks: MpesaCallbackRecord[];
+  mpesaStatus: MpesaDarajaStatus;
   config: DemoConfig;
   configLogs: ConfigChangeLog[];
 }
