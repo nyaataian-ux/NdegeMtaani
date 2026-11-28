@@ -16,12 +16,32 @@ import {
   type SpinRoundOutcome,
 } from '../src/games/wheel/wheelEngine.ts';
 import { getDefaultDemoConfig } from '../src/storage/demoStorage.ts';
+import { normalizeAdSlots, validateAdSlots } from '../src/ads/adConfig.ts';
+import {
+  DEFAULT_FOOTBALL_CONFIG,
+  createFootballMatch,
+  getFootballBettingMarket,
+  getFootballLeagueId,
+  getNextFootballKickoffAtMs,
+  getFootballMatchStatus,
+  buildFootballStandings,
+  getFootballSelectionResult,
+  normalizeFootballConfig,
+  toPublicFootballMatch,
+  validateFootballConfig,
+  FOOTBALL_ODDS,
+} from '../src/games/football/footballEngine.ts';
 import type {
   AdminGameBreakdown,
   AdminOverviewData,
   ConfigChangeLog,
   DemoConfig,
+  FootballConfig,
   GameId,
+  FootballBet,
+  FootballMatch,
+  FootballSelection,
+  FootballStateSnapshot,
   MissionId,
   MissionsSnapshot,
   SimulatedWithdrawalRequest,
@@ -78,6 +98,8 @@ interface PersistedServerState {
   configLogs: ConfigChangeLog[];
   withdrawals: SimulatedWithdrawalRequest[];
   activeCrashRound: CrashRound | null;
+  footballMatches: FootballMatch[];
+  footballBets: FootballBet[];
   adminAuth: AdminAuthRecord | null;
   missions: StoredMissionState;
 }
@@ -131,6 +153,8 @@ function createFreshState(): PersistedServerState {
     configLogs: [],
     withdrawals: [],
     activeCrashRound: null,
+    footballMatches: [],
+    footballBets: [],
     adminAuth: null,
     missions: createInitialMissionState(),
   };
@@ -140,6 +164,135 @@ function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+}
+
+function isFootballMatchRecord(value: unknown): value is FootballMatch {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const match = value as Record<string, unknown>;
+  if (
+    typeof match.id !== 'string' ||
+    typeof match.leagueId !== 'string' ||
+    typeof match.leagueName !== 'string' ||
+    typeof match.homeTeam !== 'string' ||
+    typeof match.awayTeam !== 'string' ||
+    typeof match.kickoffAtMs !== 'number' ||
+    typeof match.endsAtMs !== 'number' ||
+    typeof match.createdAtMs !== 'number' ||
+    !Number.isFinite(match.kickoffAtMs) ||
+    !Number.isFinite(match.endsAtMs) ||
+    !Number.isFinite(match.createdAtMs) ||
+    match.endsAtMs <= match.kickoffAtMs ||
+    !['UPCOMING', 'IN_PLAY', 'FINISHED'].includes(String(match.status)) ||
+    !Array.isArray(match.goals) ||
+    match.goals.length > 10 ||
+    typeof match.finalScore !== 'object' ||
+    match.finalScore === null ||
+    Array.isArray(match.finalScore)
+  ) {
+    return false;
+  }
+
+  const score = match.finalScore as Record<string, unknown>;
+  if (
+    !Number.isInteger(score.home) ||
+    !Number.isInteger(score.away) ||
+    Number(score.home) < 0 ||
+    Number(score.away) < 0
+  ) {
+    return false;
+  }
+
+  let homeGoals = 0;
+  let awayGoals = 0;
+  const goalIds = new Set<string>();
+  for (const rawGoal of match.goals) {
+    if (typeof rawGoal !== 'object' || rawGoal === null || Array.isArray(rawGoal)) {
+      return false;
+    }
+    const goal = rawGoal as Record<string, unknown>;
+    if (
+      typeof goal.id !== 'string' ||
+      typeof goal.atMs !== 'number' ||
+      !Number.isInteger(goal.atMs) ||
+      goal.atMs < 0 ||
+      goal.atMs >= match.endsAtMs - match.kickoffAtMs ||
+      (goal.team !== 'HOME' && goal.team !== 'AWAY') ||
+      goalIds.has(goal.id)
+    ) {
+      return false;
+    }
+    goalIds.add(goal.id);
+    if (goal.team === 'HOME') homeGoals += 1;
+    else awayGoals += 1;
+  }
+  if (match.events !== undefined) {
+    if (!Array.isArray(match.events) || match.events.length > 100) return false;
+    const eventIds = new Set<string>();
+    for (const rawEvent of match.events) {
+      if (typeof rawEvent !== 'object' || rawEvent === null || Array.isArray(rawEvent)) {
+        return false;
+      }
+      const event = rawEvent as Record<string, unknown>;
+      if (
+        typeof event.id !== 'string' ||
+        typeof event.atMs !== 'number' ||
+        !Number.isInteger(event.atMs) ||
+        event.atMs < 0 ||
+        event.atMs >= match.endsAtMs - match.kickoffAtMs ||
+        !['HOME', 'AWAY', 'NEUTRAL'].includes(String(event.team)) ||
+        ![
+          'KICK_OFF',
+          'GOAL',
+          'SAVE',
+          'SHOT_WIDE',
+          'CORNER',
+          'FOUL',
+          'YELLOW_CARD',
+          'SUBSTITUTION',
+          'HALF_TIME',
+          'FULL_TIME',
+        ].includes(String(event.type)) ||
+        typeof event.detail !== 'string' ||
+        event.detail.length > 200 ||
+        eventIds.has(event.id)
+      ) {
+        return false;
+      }
+      eventIds.add(event.id);
+    }
+  }
+  return score.home === homeGoals && score.away === awayGoals;
+}
+
+function isFootballBetRecord(value: unknown): value is FootballBet {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const bet = value as Record<string, unknown>;
+  const validStatus = ['OPEN', 'WON', 'LOST', 'VOID'].includes(String(bet.status));
+  const validSelection =
+    bet.selection === 'HOME' || bet.selection === 'DRAW' || bet.selection === 'AWAY';
+  const validMarket = bet.market === 'PRE_MATCH' || bet.market === 'IN_PLAY';
+  if (
+    typeof bet.id !== 'string' ||
+    typeof bet.matchId !== 'string' ||
+    typeof bet.stake !== 'number' ||
+    !Number.isInteger(bet.stake) ||
+    bet.stake < 10 ||
+    typeof bet.odds !== 'number' ||
+    typeof bet.payout !== 'number' ||
+    !Number.isInteger(bet.payout) ||
+    bet.payout < 0 ||
+    typeof bet.createdAt !== 'string' ||
+    !validStatus ||
+    !validSelection ||
+    !validMarket ||
+    bet.odds !== FOOTBALL_ODDS[bet.selection as FootballSelection]
+  ) {
+    return false;
+  }
+  return (
+    (bet.status === 'OPEN' && bet.payout === 0 && bet.settledAt === null) ||
+    (bet.status !== 'OPEN' && typeof bet.settledAt === 'string')
+  );
 }
 
 function loadState(): PersistedServerState {
@@ -186,6 +339,8 @@ function loadState(): PersistedServerState {
         parsed.config.sessionReminderMinutes <= 180
           ? parsed.config.sessionReminderMinutes
           : defaults.sessionReminderMinutes,
+      adSlots: normalizeAdSlots(parsed.config?.adSlots),
+      football: normalizeFootballConfig(parsed.config?.football),
     };
 
     let wallet = createInitialWalletState(config.initialBalance);
@@ -205,6 +360,23 @@ function loadState(): PersistedServerState {
       }
     }
 
+    const footballMatches = Array.isArray(parsed.footballMatches)
+      ? parsed.footballMatches.filter(isFootballMatchRecord)
+      : [];
+    const matchIds = new Set(footballMatches.map((match) => match.id));
+    const footballBets = Array.isArray(parsed.footballBets)
+      ? parsed.footballBets.filter(
+          (bet): bet is FootballBet =>
+            isFootballBetRecord(bet) &&
+            matchIds.has(bet.matchId) &&
+            (bet.status !== 'OPEN' ||
+              (wallet.ledger.some(
+                (entry) => entry.roundId === bet.id && entry.type === 'DEMO_STAKE'
+              ) &&
+                !wallet.activity.some((entry) => entry.roundId === bet.id)))
+        )
+      : [];
+
     return {
       version: 1,
       wallet,
@@ -217,6 +389,8 @@ function loadState(): PersistedServerState {
         !parsed.activeCrashRound.settled
           ? parsed.activeCrashRound
           : null,
+      footballMatches,
+      footballBets,
       adminAuth:
         parsed.adminAuth &&
         typeof parsed.adminAuth.salt === 'string' &&
@@ -244,6 +418,290 @@ let cachedState: PersistedServerState = loadState();
 function persistAndUpdate(next: PersistedServerState): void {
   saveState(next);
   cachedState = next;
+}
+
+function ensureFootballSchedule(state: PersistedServerState, nowMs: number): {
+  matches: FootballMatch[];
+  changed: boolean;
+} {
+  const matches = [...state.footballMatches];
+  let changed = false;
+  const config = state.config.football ?? DEFAULT_FOOTBALL_CONFIG;
+
+  config.leagueNames.forEach((leagueName, leagueIndex) => {
+    const leagueId = getFootballLeagueId(leagueName, leagueIndex);
+    const leagueMatches = () =>
+      matches
+        .filter((match) => match.leagueId === leagueId)
+        .sort((a, b) => a.kickoffAtMs - b.kickoffAtMs);
+    const orderedMatches = leagueMatches();
+    for (let index = 1; index < orderedMatches.length; index += 1) {
+      const previous = orderedMatches[index - 1];
+      const current = orderedMatches[index];
+      if (getFootballMatchStatus(current, nowMs) !== 'UPCOMING') continue;
+      const minimumKickoff = Math.max(
+        previous.kickoffAtMs + config.scheduleIntervalSeconds * 1000,
+        previous.endsAtMs + config.betweenMatchBreakSeconds * 1000
+      );
+      if (current.kickoffAtMs >= minimumKickoff) continue;
+
+      const durationMs = current.endsAtMs - current.kickoffAtMs;
+      const shifted = {
+        ...current,
+        kickoffAtMs: minimumKickoff,
+        endsAtMs: minimumKickoff + durationMs,
+      };
+      matches[matches.findIndex((match) => match.id === current.id)] = shifted;
+      orderedMatches[index] = shifted;
+      changed = true;
+    }
+    const scheduledCount = () =>
+      leagueMatches().filter(
+        (match) => getFootballMatchStatus(match, nowMs) === 'UPCOMING'
+      ).length;
+
+    while (scheduledCount() < 2) {
+      const currentLeagueMatches = leagueMatches();
+      const latest = currentLeagueMatches[currentLeagueMatches.length - 1];
+      const kickoffAtMs = getNextFootballKickoffAtMs(
+        latest ?? null,
+        nowMs,
+        config.scheduleIntervalSeconds,
+        config.betweenMatchBreakSeconds
+      );
+      matches.push(
+        createFootballMatch(
+          leagueName,
+          leagueIndex,
+          currentLeagueMatches.length,
+          kickoffAtMs,
+          config.durationSeconds
+        )
+      );
+      changed = true;
+    }
+  });
+
+  return { matches, changed };
+}
+
+function advanceFootballState(state: PersistedServerState, nowMs: number): {
+  state: PersistedServerState;
+  changed: boolean;
+} {
+  let changed = false;
+  let wallet = state.wallet;
+  let matches = state.footballMatches.map((match) => {
+    const status = getFootballMatchStatus(match, nowMs);
+    if (match.status !== status) {
+      changed = true;
+      return { ...match, status };
+    }
+    return match;
+  });
+  let bets = [...state.footballBets];
+
+  const completedMatchIds = new Set(
+    matches.filter((match) => match.status === 'FINISHED').map((match) => match.id)
+  );
+  bets = bets.map((bet) => {
+    if (bet.status !== 'OPEN' || !completedMatchIds.has(bet.matchId)) return bet;
+    const match = matches.find((item) => item.id === bet.matchId);
+    if (!match) {
+      throw new Error(`Football settlement cannot find match ${bet.matchId}.`);
+    }
+    const result = getFootballSelectionResult(match.finalScore);
+    const won = bet.selection === result;
+    const payout = won ? Math.floor(bet.stake * bet.odds) : 0;
+    const settledAt = new Date(match.endsAtMs).toISOString();
+    const settlement = settleReservedRound(wallet, {
+      roundId: bet.id,
+      game: 'football',
+      gameName: `Virtual Football · ${match.leagueName}`,
+      stake: bet.stake,
+      payout,
+      resultSummary: `${match.homeTeam} ${match.finalScore.home}–${match.finalScore.away} ${match.awayTeam}; ${bet.selection} ${won ? 'won' : 'lost'}`,
+      timestamp: settledAt,
+      auditDetails: {
+        matchId: match.id,
+        league: match.leagueName,
+        selection: bet.selection,
+        result,
+        odds: bet.odds,
+        homeScore: match.finalScore.home,
+        awayScore: match.finalScore.away,
+        market: bet.market,
+      },
+    });
+    if (!settlement.ok) {
+      throw new Error(`Football bet ${bet.id} settlement failed: ${settlement.error}`);
+    }
+    wallet = settlement.state;
+    changed = true;
+    return {
+      ...bet,
+      status: won ? 'WON' : 'LOST',
+      payout,
+      settledAt,
+    };
+  });
+
+  const scheduled = ensureFootballSchedule(
+    { ...state, footballMatches: matches },
+    nowMs
+  );
+  matches = scheduled.matches;
+  changed = changed || scheduled.changed;
+
+  const settledMatches = matches
+    .filter((match) => match.status === 'FINISHED')
+    .sort((a, b) => b.kickoffAtMs - a.kickoffAtMs);
+  const keepFinished = new Set(settledMatches.slice(0, 1000).map((match) => match.id));
+  const openMatchIds = new Set(
+    bets.filter((bet) => bet.status === 'OPEN').map((bet) => bet.matchId)
+  );
+  const retainedMatches = matches.filter(
+    (match) =>
+      match.status !== 'FINISHED' ||
+      keepFinished.has(match.id) ||
+      openMatchIds.has(match.id)
+  );
+  if (retainedMatches.length !== matches.length) {
+    matches = retainedMatches;
+    changed = true;
+  }
+
+  const retainedBets = bets.filter(
+    (bet, index) => bet.status === 'OPEN' || index < 500
+  );
+  if (retainedBets.length !== bets.length) changed = true;
+  bets = retainedBets;
+
+  if (!changed) return { state, changed: false };
+  return {
+    state: {
+      ...state,
+      wallet,
+      footballMatches: matches,
+      footballBets: bets,
+    },
+    changed: true,
+  };
+}
+
+export function advanceFootballServer(): void {
+  const result = advanceFootballState(cachedState, Date.now());
+  if (result.changed) persistAndUpdate(result.state);
+}
+
+function createFootballSnapshot(
+  state: PersistedServerState,
+  nowMs: number
+): FootballStateSnapshot {
+  const activeMatches = state.footballMatches
+    .filter((match) => match.status !== 'FINISHED')
+    .sort((a, b) => a.kickoffAtMs - b.kickoffAtMs);
+  const recentMatches = state.footballMatches
+    .filter((match) => match.status === 'FINISHED')
+    .sort((a, b) => b.kickoffAtMs - a.kickoffAtMs)
+    .slice(0, 12);
+  const matches = [...activeMatches, ...recentMatches]
+    .map((match) => toPublicFootballMatch(match, nowMs))
+    .sort((a, b) => a.kickoffAtMs - b.kickoffAtMs);
+
+  return {
+    serverTimeMs: nowMs,
+    matches,
+    standings: buildFootballStandings(
+      state.footballMatches,
+      (state.config.football ?? DEFAULT_FOOTBALL_CONFIG).leagueNames,
+      nowMs
+    ),
+    bets: state.footballBets.slice(0, 30),
+  };
+}
+
+export function getFootballStateServer(): {
+  state: FootballStateSnapshot;
+  wallet: WalletState;
+  config: FootballConfig;
+} {
+  advanceFootballServer();
+  const nowMs = Date.now();
+  return {
+    state: createFootballSnapshot(cachedState, nowMs),
+    wallet: cachedState.wallet,
+    config: cachedState.config.football,
+  };
+}
+
+export function placeFootballBetServer(input: {
+  matchId: unknown;
+  selection: unknown;
+  stake: unknown;
+}):
+  | {
+      ok: true;
+      wallet: WalletState;
+      state: FootballStateSnapshot;
+    }
+  | { ok: false; error: string } {
+  advanceFootballServer();
+  const nowMs = Date.now();
+  if (
+    typeof input.matchId !== 'string' ||
+    (input.selection !== 'HOME' &&
+      input.selection !== 'DRAW' &&
+      input.selection !== 'AWAY')
+  ) {
+    return { ok: false, error: 'Select a match and a valid 1X2 outcome.' };
+  }
+  if (typeof input.stake !== 'number' || !Number.isInteger(input.stake)) {
+    return { ok: false, error: 'Enter a whole-number virtual Ksh stake.' };
+  }
+
+  const match = cachedState.footballMatches.find((item) => item.id === input.matchId);
+  if (!match) return { ok: false, error: 'Match not found or no longer available.' };
+
+  const market = getFootballBettingMarket(match, cachedState.config.football, nowMs);
+  if (!market) {
+    return { ok: false, error: 'Betting is suspended for this match.' };
+  }
+
+  const selection = input.selection as FootballSelection;
+  const betId = createUniqueId('fbbet');
+  const reserved = reserveRoundStake(cachedState.wallet, {
+    roundId: betId,
+    gameName: `Virtual Football · ${match.leagueName}`,
+    stake: input.stake,
+    timestamp: new Date(nowMs).toISOString(),
+  });
+  if (!reserved.ok) return { ok: false, error: reserved.error };
+
+  const bet: FootballBet = {
+    id: betId,
+    matchId: match.id,
+    selection,
+    market,
+    stake: input.stake,
+    odds: FOOTBALL_ODDS[selection],
+    status: 'OPEN',
+    payout: 0,
+    createdAt: new Date(nowMs).toISOString(),
+    settledAt: null,
+  };
+  const nextState: PersistedServerState = {
+    ...cachedState,
+    wallet: reserved.state,
+    footballBets: [bet, ...cachedState.footballBets],
+  };
+  persistAndUpdate(nextState);
+
+  return {
+    ok: true,
+    wallet: nextState.wallet,
+    state: createFootballSnapshot(nextState, nowMs),
+  };
 }
 
 function settleCrashIfDue(state: PersistedServerState): {
@@ -316,6 +774,7 @@ function settleCrashIfDue(state: PersistedServerState): {
 }
 
 export function getPublicAppState() {
+  advanceFootballServer();
   const check = settleCrashIfDue(cachedState);
   const synced = syncDailyCheckIn(check.state.missions);
   let state = check.state;
@@ -330,6 +789,7 @@ export function getPublicAppState() {
     withdrawals: state.withdrawals,
     activeCrash: check.publicRound,
     missions: buildMissionsSnapshot(state.missions),
+    football: createFootballSnapshot(state, Date.now()),
   };
 }
 
@@ -669,6 +1129,11 @@ export function resetWalletServer(): {
     wallet: nextWallet,
     withdrawals: [],
     activeCrashRound: null,
+    footballBets: cachedState.footballBets.map((bet) =>
+      bet.status === 'OPEN'
+        ? { ...bet, status: 'VOID', payout: 0, settledAt: new Date().toISOString() }
+        : bet
+    ),
   };
   persistAndUpdate(nextState);
   return {
@@ -817,6 +1282,7 @@ export function loginAdminServer(
 }
 
 export function buildAdminOverview(): AdminOverviewData {
+  advanceFootballServer();
   const check = settleCrashIfDue(cachedState);
   const state = check.state;
   const activity = state.wallet.activity;
@@ -825,6 +1291,7 @@ export function buildAdminOverview(): AdminOverviewData {
     { game: 'crash', gameName: 'Ndege Mtaani' },
     { game: 'wheel', gameName: 'Spin & Win' },
     { game: 'lotto', gameName: 'Lucky Lotto' },
+    { game: 'football', gameName: 'Virtual Football' },
   ];
 
   const gameBreakdown: AdminGameBreakdown[] = gameMeta.map(({ game, gameName }) => {
@@ -946,6 +1413,14 @@ export function updateConfigAdmin(
     nextConfig.sessionReminderMinutes > 180
   ) {
     return { ok: false, error: 'Break reminder minutes must be between 0 and 180.' };
+  }
+  const footballValidation = validateFootballConfig(nextConfig.football);
+  if (!footballValidation.valid) {
+    return { ok: false, error: footballValidation.error };
+  }
+  const adValidation = validateAdSlots(nextConfig.adSlots);
+  if (!adValidation.valid) {
+    return { ok: false, error: adValidation.error };
   }
 
   for (let m = 0; m <= 5; m++) {

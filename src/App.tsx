@@ -31,6 +31,7 @@ import { CrashGame } from './games/crash/CrashGame';
 import { LottoGame } from './games/lotto/LottoGame';
 import type { LottoRoundOutcome } from './games/lotto/lottoEngine';
 import { WheelGame } from './games/wheel/WheelGame';
+import { FootballGame } from './games/football/FootballGame';
 import type { SpinRoundOutcome } from './games/wheel/wheelEngine';
 import {
   getDefaultDemoConfig,
@@ -430,6 +431,7 @@ export default function App() {
         {activeRoute === 'lobby' && (
           <LobbyView
             balance={wallet.balance}
+            adSlots={config.adSlots}
             roundsPlayed={wallet.activity.length}
             recentActivity={wallet.activity}
             withdrawals={withdrawals}
@@ -519,6 +521,15 @@ export default function App() {
                 soundEnabled={prefs.soundEnabled}
                 onPlayLottoRound={handlePlayLottoRound}
                 onNavigate={handleNavigate}
+              />
+            )}
+
+            {activeGame === 'football' && (
+              <FootballGame
+                balance={wallet.balance}
+                config={config.football}
+                pausedForBreak={prefs.pausedForBreak}
+                onWalletChange={setWallet}
               />
             )}
           </div>

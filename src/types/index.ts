@@ -1,4 +1,4 @@
-export type GameId = 'wheel' | 'crash' | 'lotto';
+export type GameId = 'wheel' | 'crash' | 'lotto' | 'football';
 
 export type NavRoute =
   | 'lobby'
@@ -15,6 +15,153 @@ export interface WheelSegment {
   label: string;
   multiplier: number;
   color: string;
+}
+
+export type AdSlotId =
+  | 'leaderboard'
+  | 'leftRail'
+  | 'rightRail'
+  | 'housePromo'
+  | 'brandSlot'
+  | 'inlineBanner'
+  | 'leftRailExtra'
+  | 'rightRailExtra';
+
+export interface AdSlotConfig {
+  enabled: boolean;
+  eyebrow: string;
+  headline: string;
+  description: string;
+  imageUrl: string;
+  clickUrl: string;
+}
+
+export type AdSlots = Record<AdSlotId, AdSlotConfig>;
+
+export interface FootballConfig {
+  durationSeconds: number;
+  scheduleIntervalSeconds: number;
+  betweenMatchBreakSeconds: number;
+  marketCutoffSeconds: number;
+  inPlayEnabled: boolean;
+  leagueNames: string[];
+}
+
+export type FootballSelection = 'HOME' | 'DRAW' | 'AWAY';
+export type FootballMatchStatus = 'UPCOMING' | 'IN_PLAY' | 'FINISHED';
+export type FootballBetStatus = 'OPEN' | 'WON' | 'LOST' | 'VOID';
+
+export interface FootballScore {
+  home: number;
+  away: number;
+}
+
+export interface FootballGoalEvent {
+  id: string;
+  atMs: number;
+  team: 'HOME' | 'AWAY';
+}
+
+export type FootballMatchEventType =
+  | 'KICK_OFF'
+  | 'GOAL'
+  | 'SAVE'
+  | 'SHOT_WIDE'
+  | 'CORNER'
+  | 'FOUL'
+  | 'YELLOW_CARD'
+  | 'SUBSTITUTION'
+  | 'HALF_TIME'
+  | 'FULL_TIME';
+
+export interface FootballMatchEvent {
+  id: string;
+  atMs: number;
+  team: 'HOME' | 'AWAY' | 'NEUTRAL';
+  type: FootballMatchEventType;
+  detail: string;
+}
+
+export interface FootballTeamStats {
+  possession: number;
+  shots: number;
+  shotsOnTarget: number;
+  corners: number;
+  fouls: number;
+  yellowCards: number;
+  saves: number;
+}
+
+export interface FootballMatchStats {
+  home: FootballTeamStats;
+  away: FootballTeamStats;
+}
+
+export interface FootballStanding {
+  leagueId: string;
+  leagueName: string;
+  position: number;
+  team: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  goalDifference: number;
+  points: number;
+  form: ('W' | 'D' | 'L')[];
+}
+
+export interface FootballMatch {
+  id: string;
+  leagueId: string;
+  leagueName: string;
+  homeTeam: string;
+  awayTeam: string;
+  kickoffAtMs: number;
+  endsAtMs: number;
+  status: FootballMatchStatus;
+  goals: FootballGoalEvent[];
+  finalScore: FootballScore;
+  createdAtMs: number;
+  events?: FootballMatchEvent[];
+}
+
+export interface PublicFootballMatch {
+  id: string;
+  leagueId: string;
+  leagueName: string;
+  homeTeam: string;
+  awayTeam: string;
+  kickoffAtMs: number;
+  endsAtMs: number;
+  status: FootballMatchStatus;
+  goals: FootballGoalEvent[];
+  currentScore: FootballScore;
+  finalScore: FootballScore | null;
+  events: FootballMatchEvent[];
+  stats: FootballMatchStats;
+}
+
+export interface FootballBet {
+  id: string;
+  matchId: string;
+  selection: FootballSelection;
+  market: 'PRE_MATCH' | 'IN_PLAY';
+  stake: number;
+  odds: number;
+  status: FootballBetStatus;
+  payout: number;
+  createdAt: string;
+  settledAt: string | null;
+}
+
+export interface FootballStateSnapshot {
+  serverTimeMs: number;
+  matches: PublicFootballMatch[];
+  standings: FootballStanding[];
+  bets: FootballBet[];
 }
 
 export type LedgerTransactionType =
@@ -122,6 +269,8 @@ export interface DemoConfig {
   lottoEntryCost: number;
   lottoRewardTable: Record<number, number>;
   sessionReminderMinutes: number;
+  adSlots: AdSlots;
+  football: FootballConfig;
 }
 
 export interface ConfigChangeLog {

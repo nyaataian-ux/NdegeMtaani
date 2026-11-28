@@ -129,6 +129,35 @@ export function RulesView({ config, onPlayGame }: RulesViewProps) {
             Open Lucky Lotto
           </button>
         </section>
+
+        <section className="flex flex-col justify-between rounded-xl border border-[#E2E7EE] bg-white p-6 shadow-xs">
+          <div className="space-y-4">
+            <h2 className="font-display text-xl font-bold text-[#111827]">
+              Virtual Football
+            </h2>
+            <p className="text-sm leading-relaxed text-[#4B5563]">
+              Server-scheduled matches run for {config.football.durationSeconds} seconds.
+              Pick home win, draw, or away win before kickoff. In-play picks are{' '}
+              {config.football.inPlayEnabled ? 'enabled' : 'disabled'}; when enabled,
+              markets close {config.football.marketCutoffSeconds} seconds before full-time.
+            </p>
+            <div className="rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-3.5 text-xs space-y-1.5">
+              <p className="font-bold text-[#111827]">Server settlement</p>
+              <p className="text-[#4B5563]">
+                The result and goal timeline are generated and saved by the server before
+                kickoff. Events reveal on the synchronized match clock; accepted virtual
+                bets settle once the final score is locked.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onPlayGame('football')}
+            className="mt-6 rounded-lg bg-[#159E0D] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#12850B] min-h-[44px]"
+          >
+            Open Virtual Football
+          </button>
+        </section>
       </div>
     </div>
   );

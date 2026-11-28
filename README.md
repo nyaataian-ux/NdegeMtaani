@@ -10,8 +10,10 @@
 - **Spin & Win:** Animated SVG prize wheel with 8 configurable multiplier segments (`0×` through `10×`), pre-determined round outcomes, floored virtual-credit returns, and reduced-motion support.
 - **Crash:** Simulated rising flight multiplier with pre-generated crash point, live trajectory stage, manual cash-out, optional auto cash-out threshold, mutually exclusive settlement, and mid-round refresh recovery.
 - **Lucky Lotto:** Interactive 1–30 number board (pick 5 unique numbers or Quick Pick), simulated 5-number draw, match highlighting, and configurable demo reward table.
+- **Virtual Football:** Multiple server-scheduled leagues with 60-second default matches, synchronized countdowns, a moving tactical pitch and 4-3-3 line-ups, server-timed commentary and live match statistics, results-based league standings, configurable 1X2 pre-match/in-play markets, time-revealed events, a configurable post-match break, persistent results, and automatic virtual-credit bet settlement/recovery.
 - **Demo Wallet & Append-Only Ledger:** Starts at `10,000` virtual credits, prevents negative balances and duplicate round settlements, persists locally in `localStorage`, and reconciles displayed balance against ledger entries.
 - **Responsible Play & Local Config:** Session timer, configurable break reminders, pause-for-break lock, synthesized sound/reduced-motion toggles, and local demo parameter editor.
+- **Admin-Managed Lobby Ads:** Configure, enable, and disable eight lobby campaign slots with headline, description, image, and safe HTTPS/site-relative click-through URLs. Ad slots are display-only; there is no ad network, scheduling, tracking, or payment integration.
 
 ---
 

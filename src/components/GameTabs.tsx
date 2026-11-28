@@ -10,6 +10,7 @@ const GAME_TABS: { id: GameId; label: string; subtitle: string }[] = [
   { id: 'crash', label: 'Ndege Mtaani', subtitle: 'Flight Multiplier' },
   { id: 'wheel', label: 'Spin & Win', subtitle: 'Prize Wheel' },
   { id: 'lotto', label: 'Lucky Lotto', subtitle: '5-of-30 Draw' },
+  { id: 'football', label: 'Virtual Football', subtitle: '60-Second Matches' },
 ];
 
 export function GameTabs({

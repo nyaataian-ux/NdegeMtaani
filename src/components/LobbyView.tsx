@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   BookOpen,
   ChevronRight,
+  CircleDot,
   Disc,
   Gamepad2,
   History,
@@ -19,6 +20,8 @@ import {
 } from 'lucide-react';
 import type {
   ActivityRecord,
+  AdSlotConfig,
+  AdSlots,
   GameId,
   MissionId,
   MissionsSnapshot,
@@ -35,6 +38,7 @@ import { MpesaMark } from './MpesaMark';
 
 interface LobbyViewProps {
   balance: number;
+  adSlots: AdSlots;
   roundsPlayed: number;
   recentActivity: ActivityRecord[];
   withdrawals: SimulatedWithdrawalRequest[];
@@ -101,6 +105,17 @@ const GAME_CARDS: {
     description:
       'Pick five numbers from 1 to 30, trigger the sphere draw, and match up to five numbers.',
   },
+  {
+    id: 'football',
+    title: 'Virtual Football',
+    category: 'Football',
+    meta: '60-Second Matches · 1X2',
+    highlight: '3 Virtual Leagues',
+    image: '',
+    alt: 'Virtual football match',
+    description:
+      'Follow server-timed virtual matches, place demo-credit 1X2 picks, and see results settle at full-time.',
+  },
 ];
 
 function ResilientMediaFrame({
@@ -116,7 +131,7 @@ function ResilientMediaFrame({
 }) {
   const [failed, setFailed] = useState(false);
 
-  if (failed) {
+  if (failed || !src) {
     return (
       <div
         className={`flex items-center justify-center bg-gradient-to-br from-[#0F3F14] via-[#1B2533] to-[#0D131D] text-xs font-semibold text-white/85 ${className}`}
@@ -137,8 +152,111 @@ function ResilientMediaFrame({
   );
 }
 
+function AdPlacement({
+  slot,
+  label,
+  tone = 'light',
+  layout = 'card',
+  actionLabel,
+  onAction,
+}: {
+  slot: AdSlotConfig;
+  label: string;
+  tone?: 'light' | 'dark';
+  layout?: 'banner' | 'card' | 'showcase';
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  if (!slot.enabled) return null;
+
+  const isDark = tone === 'dark';
+  const copy = (
+    <div
+      className={`overflow-hidden rounded-xl border shadow-[0_4px_18px_-6px_rgba(15,23,42,0.2)] ${
+        isDark
+          ? 'border-[#24303F] bg-[#111821] text-white'
+          : 'border-[#D6DEE8] bg-white text-[#0F172A]'
+      } ${layout === 'banner' ? 'flex flex-col sm:flex-row sm:items-stretch' : ''}`}
+    >
+      {slot.imageUrl && (
+        <ResilientMediaFrame
+          src={slot.imageUrl}
+          alt={slot.headline}
+          fallbackLabel={slot.headline}
+          className={
+            layout === 'banner'
+              ? 'h-36 w-full shrink-0 sm:h-auto sm:w-56'
+              : layout === 'showcase'
+                ? 'h-36 w-full object-cover'
+                : 'h-32 w-full object-cover'
+          }
+        />
+      )}
+      <div className={`min-w-0 flex-1 p-4 ${layout === 'showcase' ? 'sm:p-5' : ''}`}>
+        <p
+          className={`text-[10px] font-bold uppercase tracking-[0.06em] ${
+            isDark ? 'text-[#FDE047]' : 'text-[#159E0D]'
+          }`}
+        >
+          {slot.eyebrow || label}
+        </p>
+        <h3 className="mt-1 font-display text-sm font-extrabold">{slot.headline}</h3>
+        {slot.description && (
+          <p
+            className={`mt-1.5 text-xs leading-relaxed ${
+              isDark ? 'text-[#CBD5E1]' : 'text-[#475569]'
+            }`}
+          >
+            {slot.description}
+          </p>
+        )}
+        {slot.clickUrl ? (
+          <span
+            className={`mt-3 inline-flex items-center gap-1 text-xs font-bold ${
+              isDark ? 'text-[#34D399]' : 'text-[#159E0D]'
+            }`}
+          >
+            Visit sponsor <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+        ) : onAction && actionLabel ? (
+          <button
+            type="button"
+            onClick={onAction}
+            className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#12850B]"
+          >
+            <span>{actionLabel}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  return (
+    <section aria-label={label} className="space-y-1.5">
+      <p className="px-1 text-[10px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
+        {label}
+      </p>
+      {slot.clickUrl ? (
+        <a
+          href={slot.clickUrl}
+          target={slot.clickUrl.startsWith('/') ? undefined : '_blank'}
+          rel="noopener noreferrer"
+          className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#159E0D]"
+          aria-label={`Visit sponsor: ${slot.headline}`}
+        >
+          {copy}
+        </a>
+      ) : (
+        copy
+      )}
+    </section>
+  );
+}
+
 export function LobbyView({
   balance,
+  adSlots,
   roundsPlayed,
   recentActivity,
   withdrawals,
@@ -238,6 +356,12 @@ export function LobbyView({
       onClick: () => onPlayGame('lotto'),
     },
     {
+      label: 'Virtual Football',
+      tileBg: 'bg-[#166534] text-white',
+      Icon: CircleDot,
+      onClick: () => onPlayGame('football'),
+    },
+    {
       label: 'All Games',
       tileBg: 'bg-[#1F2937] text-[#34D399]',
       Icon: Gamepad2,
@@ -303,57 +427,14 @@ export function LobbyView({
         </div>
       </section>
 
-      {/* Top Leaderboard Advert Space (728x90 Responsive Slot) */}
-      <section aria-label="Leaderboard advert space" className="space-y-1.5">
-        <div className="flex items-center justify-between px-1 text-[11px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
-          <span>Advert Space · Leaderboard 728×90</span>
-          <span>Virtual Demo Showcase</span>
-        </div>
-        <div className="relative overflow-hidden rounded-xl border border-[#24303F] bg-[#111821] [background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.025)_0px,rgba(255,255,255,0.025)_1px,transparent_1px,transparent_14px)] text-white shadow-[0_4px_18px_-6px_rgba(15,23,42,0.4)]">
-          <div
-            aria-hidden="true"
-            className="h-[2px] w-full bg-gradient-to-r from-[#DC2626] via-[#FDE047] to-[#159E0D]"
-          />
-          <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-4 min-w-0">
-              <img
-                src="/assets/aistudio/Bet_Mtaani_Crown_Kickoff_Logo_67fafed5.webp"
-                alt="Bet Mtaani Crest"
-                className="hidden sm:block h-12 w-auto shrink-0 object-contain mix-blend-lighten"
-              />
-              <span
-                aria-hidden="true"
-                className="hidden sm:block h-8 w-px bg-white/15 shrink-0"
-              />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-xs font-bold tracking-wide text-[#FDE047]">
-                  FEATURED NAIROBI FLIGHT · FROM {MIN_DEMO_STAKE} KSH
-                </p>
-                <p className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
-                  Fly High on Ndege Mtaani up to 50.00× — Reserve This Partner Banner Slot
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onPlayGame('crash')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#159E0D] px-4 py-2 text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-colors hover:bg-[#12850B] min-h-[38px] whitespace-nowrap"
-              >
-                <span>Play Ndege Mtaani</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('admin')}
-                className="rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/15 min-h-[38px] whitespace-nowrap"
-              >
-                Book Ad Space
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <AdPlacement
+        slot={adSlots.leaderboard}
+        label="Leaderboard advert · 728×90"
+        tone="dark"
+        layout="banner"
+        actionLabel="Play Ndege Mtaani"
+        onAction={() => onPlayGame('crash')}
+      />
 
       {/* 3-Column OdiBets Kenyan Desktop Lobby */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6 items-start">
@@ -448,6 +529,19 @@ export function LobbyView({
                   10K
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => onPlayGame('football')}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-sm text-[#111827] transition-colors hover:bg-[#F4FBF4]"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <CircleDot className="h-4 w-4 text-[#166534]" aria-hidden="true" />
+                  <span className="font-semibold">Virtual Football</span>
+                </span>
+                <span className="font-mono-tabular text-xs font-bold text-[#166534]">
+                  60s
+                </span>
+              </button>
             </div>
           </div>
 
@@ -533,44 +627,18 @@ export function LobbyView({
             </div>
           </div>
 
-          {/* Left Rail Vertical Advert Space (300x250) */}
-          <div className="space-y-1.5">
-            <p className="px-1 text-[10px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
-              Advert Space · 300×250
-            </p>
-            <div className="relative overflow-hidden rounded-xl border border-[#24303F] bg-[#111821] text-white shadow-[0_4px_18px_-6px_rgba(15,23,42,0.35)]">
-              <div aria-hidden="true" className="h-[2px] w-full bg-[#F5A623]" />
-              <ResilientMediaFrame
-                src="/src/assets/images/card_lucky_lotto_1795808812201.jpg"
-                alt="Lucky Lotto glossy green and gold draw spheres"
-                fallbackLabel="Lucky Lotto Promo"
-                className="h-36 w-full"
-              />
-              <div
-                aria-hidden="true"
-                className="absolute inset-x-0 top-[2px] h-36 bg-gradient-to-t from-[#111821] via-[#111821]/45 to-transparent"
-              />
-              <div className="p-4 space-y-2.5">
-                <p className="text-[11px] font-bold tracking-wide text-[#FDE047] uppercase">
-                  Partner Spotlight · Lucky Lotto
-                </p>
-                <h3 className="font-display text-sm font-extrabold text-white">
-                  Match 5 of 30 for 10,000 Ksh
-                </h3>
-                <p className="text-xs leading-relaxed text-[#CBD5E1]">
-                  Instant Quick Pick & physical sphere tumbler simulation.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onPlayGame('lotto')}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-colors hover:bg-[#12850B] min-h-[38px]"
-                >
-                  <span>Try Lucky Lotto</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
+          <AdPlacement
+            slot={adSlots.leftRail}
+            label="Left rail advert · 300×250"
+            tone="dark"
+            actionLabel="Try Lucky Lotto"
+            onAction={() => onPlayGame('lotto')}
+          />
+          <AdPlacement
+            slot={adSlots.leftRailExtra}
+            label="Left margin advert · 300×250"
+            tone="dark"
+          />
         </aside>
 
         {/* Center Stage */}
@@ -661,10 +729,11 @@ export function LobbyView({
             <div className="flex flex-wrap items-center gap-2">
               {(
                 [
-                  { id: 'all', label: 'All Games · 3' },
+                  { id: 'all', label: 'All Games · 4' },
                   { id: 'crash', label: 'Ndege Mtaani · 50×' },
                   { id: 'wheel', label: 'Spin & Win · 10×' },
                   { id: 'lotto', label: 'Lucky Lotto · 10K' },
+                  { id: 'football', label: 'Virtual Football · 60 sec' },
                 ] as { id: 'all' | GameId; label: string }[]
               ).map((tab) => {
                 const isActive = categoryFilter === tab.id;
@@ -750,6 +819,14 @@ export function LobbyView({
               })}
             </div>
           </section>
+
+          <AdPlacement
+            slot={adSlots.inlineBanner}
+            label="Sponsored lobby banner"
+            layout="banner"
+            actionLabel="Explore games"
+            onAction={() => onNavigate('games')}
+          />
 
           {/* Compact Daily Missions & Streak Progress Widget */}
           <section
@@ -1172,6 +1249,7 @@ export function LobbyView({
                       <option value="crash">Ndege Mtaani · Flight Multiplier</option>
                       <option value="wheel">Spin & Win · Prize Wheel</option>
                       <option value="lotto">Lucky Lotto · 5-of-30 Draw</option>
+                      <option value="football">Virtual Football · 60-Second Match</option>
                     </select>
                     <button
                       type="button"
@@ -1241,145 +1319,42 @@ export function LobbyView({
             </div>
           </div>
 
-          {/* Right Rail Partner Advert Space (300x250) */}
-          <div className="space-y-1.5">
-            <p className="px-1 text-[10px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
-              Partner Ad Slot · 300×250
-            </p>
-            <div className="overflow-hidden rounded-xl border border-[#D6DEE8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_20px_-6px_rgba(15,23,42,0.07)]">
-              <div aria-hidden="true" className="h-[2px] w-full bg-[#159E0D]" />
-              <div className="relative h-32 w-full bg-[#111827]">
-                <ResilientMediaFrame
-                  src="/src/assets/images/card_spin_wheel_1795808810314.jpg"
-                  alt="Spin & Win illuminated brushed brass wheel"
-                  fallbackLabel="Spin & Win Spotlight"
-                  className="h-full w-full"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent"
-                />
-                <span className="absolute bottom-2.5 left-3 font-mono-tabular text-xs font-extrabold text-[#FDE047]">
-                  Up to 10× Multiplier
-                </span>
-              </div>
-              <div className="p-4 space-y-2.5">
-                <h3 className="font-display text-sm font-bold text-[#0F172A]">
-                  Spin & Win Brass Wheel
-                </h3>
-                <p className="text-xs leading-relaxed text-[#475569]">
-                  Start with 10 Ksh and test instant wheel payouts or
-                  configure house weights in Admin.
-                </p>
-                <div className="flex items-center gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => onPlayGame('wheel')}
-                    className="flex-1 rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-colors hover:bg-[#12850B] min-h-[38px]"
-                  >
-                    Spin Now
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('config')}
-                    className="rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#374151] hover:border-[#159E0D] min-h-[38px]"
-                  >
-                    Odds
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <AdPlacement
+            slot={adSlots.rightRail}
+            label="Right rail advert · 300×250"
+            actionLabel="Spin Now"
+            onAction={() => onPlayGame('wheel')}
+          />
+          <AdPlacement
+            slot={adSlots.rightRailExtra}
+            label="Right margin advert · 300×250"
+          />
         </aside>
       </div>
 
       {/* Bottom Pre-Footer Dual Partner & Promo Advert Showcase */}
-      <section aria-label="Partner and promo advert showcase" className="space-y-2 pt-1">
+      <section aria-label="Partner and promo advert showcase" className="space-y-3 pt-2">
         <div className="flex items-center justify-between px-1 text-[11px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
           <span>Partner & Promo Showcase</span>
           <span>580×140 Dual Slots</span>
         </div>
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <div className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#24303F] bg-[#111821] [background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.025)_0px,rgba(255,255,255,0.025)_1px,transparent_1px,transparent_14px)] text-white shadow-[0_6px_20px_-8px_rgba(15,23,42,0.35)]">
-            <div
-              aria-hidden="true"
-              className="h-[2px] w-full bg-gradient-to-r from-[#DC2626] via-[#FDE047] to-[#159E0D]"
-            />
-            <div className="p-5 sm:p-6">
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#FDE047]">
-                    Advert Space · House Flight Promo
-                  </p>
-                  <h3 className="font-display text-lg font-extrabold text-white">
-                    Ndege Mtaani Studio
-                  </h3>
-                  <p className="text-xs leading-relaxed text-[#CBD5E1]">
-                    Real-time animated takeoff, smoke contrails, and instant cash-out
-                    starting from {MIN_DEMO_STAKE} Ksh.
-                  </p>
-                </div>
-                <img
-                  src="/assets/aistudio/Bet_Mtaani_Crown_Kickoff_Logo_67fafed5.webp"
-                  alt="Bet Mtaani"
-                  className="h-14 w-auto shrink-0 object-contain mix-blend-lighten"
-                />
-              </div>
-              <div className="mt-4 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onPlayGame('crash')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#159E0D] px-4 py-2 text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] hover:bg-[#12850B] min-h-[38px]"
-                >
-                  <span>Fly Ndege Mtaani</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('rules')}
-                  className="text-xs font-semibold text-[#CBD5E1] hover:text-white hover:underline"
-                >
-                  Read Flight Rules
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-between overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_20px_-6px_rgba(15,23,42,0.07)]">
-            <div aria-hidden="true" className="h-[2px] w-full bg-[#111821]" />
-            <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#159E0D]">
-                  Open Advert Space · Kenyan Brand Slot
-                </p>
-                <h3 className="font-display text-lg font-extrabold text-[#0F172A]">
-                  Feature Your Campaign Here
-                </h3>
-                <p className="text-xs leading-relaxed text-[#475569]">
-                  Dedicated horizontal sponsor unit for Kenyan partner banners,
-                  Daraja Phase 2 launch notices, or tournament announcements.
-                </p>
-              </div>
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('admin')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#111821] px-4 py-2 text-xs font-bold text-white hover:bg-[#1E293B] min-h-[38px]"
-                >
-                  <span>Open Admin Console</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('responsible')}
-                  className="text-xs font-semibold text-[#475569] hover:text-[#159E0D]"
-                >
-                  Display Guidelines
-                </button>
-              </div>
-            </div>
-          </div>
+          <AdPlacement
+            slot={adSlots.housePromo}
+            label="House flight promo · 580×140"
+            tone="dark"
+            layout="showcase"
+            actionLabel="Fly Ndege Mtaani"
+            onAction={() => onPlayGame('crash')}
+          />
+          <AdPlacement
+            slot={adSlots.brandSlot}
+            label="Kenyan brand partner · 580×140"
+            layout="showcase"
+            actionLabel="Open Admin Console"
+            onAction={() => onNavigate('admin')}
+          />
         </div>
       </section>
     </div>

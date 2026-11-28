@@ -12,6 +12,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AD_SLOT_DEFINITIONS,
+  getDefaultAdSlots,
+  validateAdSlots,
+} from '../ads/adConfig';
+import {
+  DEFAULT_FOOTBALL_CONFIG,
+  validateFootballConfig,
+} from '../games/football/footballEngine';
+import {
   fetchAdminOverview,
   fetchAdminStatus,
   postAdminClaim,
@@ -20,7 +29,14 @@ import {
   postReviewWithdrawal,
   putAdminConfig,
 } from '../api/spinxClient';
-import type { AdminOverviewData, DemoConfig } from '../types';
+import type {
+  AdSlotConfig,
+  AdSlotId,
+  AdSlots,
+  AdminOverviewData,
+  DemoConfig,
+  FootballConfig,
+} from '../types';
 import { MpesaMark } from './MpesaMark';
 
 interface AdminViewProps {
@@ -62,12 +78,45 @@ export function AdminView({
   const [initialBalInput, setInitialBalInput] = useState('10000');
   const [lottoCostInput, setLottoCostInput] = useState('0');
   const [reminderInput, setReminderInput] = useState('20');
+  const [footballDurationInput, setFootballDurationInput] = useState(
+    String(DEFAULT_FOOTBALL_CONFIG.durationSeconds)
+  );
+  const [footballIntervalInput, setFootballIntervalInput] = useState(
+    String(DEFAULT_FOOTBALL_CONFIG.scheduleIntervalSeconds)
+  );
+  const [footballBreakInput, setFootballBreakInput] = useState(
+    String(DEFAULT_FOOTBALL_CONFIG.betweenMatchBreakSeconds)
+  );
+  const [footballCutoffInput, setFootballCutoffInput] = useState(
+    String(DEFAULT_FOOTBALL_CONFIG.marketCutoffSeconds)
+  );
+  const [footballInPlayEnabled, setFootballInPlayEnabled] = useState(
+    DEFAULT_FOOTBALL_CONFIG.inPlayEnabled
+  );
+  const [footballLeagueNamesInput, setFootballLeagueNamesInput] = useState(
+    DEFAULT_FOOTBALL_CONFIG.leagueNames.join('\n')
+  );
+  const [adSlots, setAdSlots] = useState<AdSlots>(() => getDefaultAdSlots());
 
   const syncConfigInputs = useCallback((cfg: DemoConfig) => {
     setInitialBalInput(String(cfg.initialBalance));
     setLottoCostInput(String(cfg.lottoEntryCost));
     setReminderInput(String(cfg.sessionReminderMinutes));
+    setFootballDurationInput(String(cfg.football.durationSeconds));
+    setFootballIntervalInput(String(cfg.football.scheduleIntervalSeconds));
+    setFootballBreakInput(String(cfg.football.betweenMatchBreakSeconds));
+    setFootballCutoffInput(String(cfg.football.marketCutoffSeconds));
+    setFootballInPlayEnabled(cfg.football.inPlayEnabled);
+    setFootballLeagueNamesInput(cfg.football.leagueNames.join('\n'));
+    setAdSlots(cfg.adSlots);
   }, []);
+
+  const updateAdSlot = (id: AdSlotId, patch: Partial<AdSlotConfig>) => {
+    setAdSlots((current) => ({
+      ...current,
+      [id]: { ...current[id], ...patch },
+    }));
+  };
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -206,19 +255,36 @@ export function AdminView({
     const initialBalance = Number(initialBalInput);
     const lottoEntryCost = Number(lottoCostInput);
     const sessionReminderMinutes = Number(reminderInput);
+    const football: FootballConfig = {
+      durationSeconds: Number(footballDurationInput),
+      scheduleIntervalSeconds: Number(footballIntervalInput),
+      betweenMatchBreakSeconds: Number(footballBreakInput),
+      marketCutoffSeconds: Number(footballCutoffInput),
+      inPlayEnabled: footballInPlayEnabled,
+      leagueNames: footballLeagueNamesInput
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter(Boolean),
+    };
+    const footballValidation = validateFootballConfig(football);
+    if (!footballValidation.valid) {
+      setActionError(footballValidation.error);
+      return;
+    }
 
     const nextConfig: DemoConfig = {
       ...overview.config,
       initialBalance,
       lottoEntryCost,
       sessionReminderMinutes,
+      football,
     };
 
     try {
       const data = await putAdminConfig(
         adminToken,
         nextConfig,
-        `Admin updated initial balance (${initialBalance.toLocaleString()} Ksh), lotto cost (${lottoEntryCost} Ksh), reminder (${sessionReminderMinutes}m)`
+        `Admin updated backend and virtual football settings (${football.durationSeconds}s matches)`
       );
       setOverview(data);
       syncConfigInputs(data.config);
@@ -231,6 +297,38 @@ export function AdminView({
       setActionNotice('Server demo configuration saved.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to save server config.');
+    }
+  };
+
+  const handleSaveAdSlots = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!adminToken || !overview) return;
+    setActionError(null);
+    setActionNotice(null);
+
+    const validation = validateAdSlots(adSlots);
+    if (!validation.valid) {
+      setActionError(validation.error);
+      return;
+    }
+
+    try {
+      const data = await putAdminConfig(
+        adminToken,
+        { ...overview.config, adSlots },
+        'Admin updated lobby advert placements'
+      );
+      setOverview(data);
+      syncConfigInputs(data.config);
+      onSyncPublicState({
+        wallet: data.wallet,
+        config: data.config,
+        configLogs: data.configLogs,
+        withdrawals: data.withdrawals,
+      });
+      setActionNotice('Advert placements saved and published to the lobby.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save advert placements.');
     }
   };
 
@@ -744,12 +842,263 @@ export function AdminView({
                       />
                     </div>
                   </div>
+                  <fieldset className="space-y-3 rounded-lg border border-[#E2E7EE] p-3.5">
+                    <legend className="px-1 font-bold text-[#111827]">
+                      Virtual Football Scheduler
+                    </legend>
+                    <div>
+                      <label
+                        htmlFor="admin-football-break"
+                        className="block font-semibold text-[#374151]"
+                      >
+                        Break between matches (sec)
+                      </label>
+                      <input
+                        id="admin-football-break"
+                        type="number"
+                        min={5}
+                        max={120}
+                        value={footballBreakInput}
+                        onChange={(event) => setFootballBreakInput(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 font-mono-tabular text-sm font-bold text-[#111827]"
+                      />
+                      <p className="mt-1 text-[10px] text-[#64748B]">
+                        Minimum rest and results window after full-time before the next kickoff.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="admin-football-duration"
+                          className="block font-semibold text-[#374151]"
+                        >
+                          Match duration (sec)
+                        </label>
+                        <input
+                          id="admin-football-duration"
+                          type="number"
+                          min={30}
+                          max={180}
+                          value={footballDurationInput}
+                          onChange={(event) => setFootballDurationInput(event.target.value)}
+                          className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 font-mono-tabular text-sm font-bold text-[#111827]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="admin-football-interval"
+                          className="block font-semibold text-[#374151]"
+                        >
+                          Minimum kickoff interval (sec)
+                        </label>
+                        <input
+                          id="admin-football-interval"
+                          type="number"
+                          min={30}
+                          max={600}
+                          value={footballIntervalInput}
+                          onChange={(event) => setFootballIntervalInput(event.target.value)}
+                          className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 font-mono-tabular text-sm font-bold text-[#111827]"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-[#64748B]">
+                      The next fixture starts after the longer of this interval or the match duration plus the post-match break.
+                    </p>
+                    <div>
+                      <label
+                        htmlFor="admin-football-cutoff"
+                        className="block font-semibold text-[#374151]"
+                      >
+                        In-play market cutoff before full-time (sec)
+                      </label>
+                      <input
+                        id="admin-football-cutoff"
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={footballCutoffInput}
+                        onChange={(event) => setFootballCutoffInput(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 font-mono-tabular text-sm font-bold text-[#111827]"
+                      />
+                    </div>
+                    <label className="flex items-start gap-2 text-[#374151]">
+                      <input
+                        type="checkbox"
+                        checked={footballInPlayEnabled}
+                        onChange={(event) => setFootballInPlayEnabled(event.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#159E0D]"
+                      />
+                      <span>
+                        Enable in-play betting
+                        <span className="mt-0.5 block text-[11px] font-normal text-[#64748B]">
+                          Disabled by default; pre-match markets always close at kickoff.
+                        </span>
+                      </span>
+                    </label>
+                    <div>
+                      <label
+                        htmlFor="admin-football-leagues"
+                        className="block font-semibold text-[#374151]"
+                      >
+                        Virtual leagues (one name per line, up to 8)
+                      </label>
+                      <textarea
+                        id="admin-football-leagues"
+                        rows={3}
+                        value={footballLeagueNamesInput}
+                        onChange={(event) => setFootballLeagueNamesInput(event.target.value)}
+                        className="mt-1 w-full resize-y rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"
+                      />
+                    </div>
+                  </fieldset>
                   <button
                     type="submit"
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#159E0D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#12850B] min-h-[42px]"
                   >
                     <Save className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Save Backend Parameters</span>
+                  </button>
+                </form>
+              </section>
+
+              <section className="overflow-hidden rounded-xl border border-[#E2E7EE] bg-white shadow-xs">
+                <div className="bg-[#373D47] px-5 py-3 text-white">
+                  <h2 className="font-display text-sm font-bold">Lobby Advert Placements</h2>
+                  <p className="mt-1 text-[11px] text-white/75">
+                    Manage eight display-only campaign slots. Image and destination URLs must
+                    use HTTPS or a site-relative path.
+                  </p>
+                </div>
+                <form onSubmit={handleSaveAdSlots} className="space-y-4 p-5 text-xs">
+                  {AD_SLOT_DEFINITIONS.map((definition) => {
+                    const slot = adSlots[definition.id];
+                    return (
+                      <fieldset
+                        key={definition.id}
+                        className="space-y-3 rounded-lg border border-[#E2E7EE] p-3.5"
+                      >
+                        <legend className="px-1 font-bold text-[#111827]">
+                          {definition.label}
+                        </legend>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[11px] text-[#64748B]">
+                            {definition.placement} · {definition.size}
+                          </span>
+                          <label className="inline-flex items-center gap-2 font-semibold text-[#374151]">
+                            <input
+                              type="checkbox"
+                              checked={slot.enabled}
+                              onChange={(event) =>
+                                updateAdSlot(definition.id, { enabled: event.target.checked })
+                              }
+                              className="h-4 w-4 accent-[#159E0D]"
+                            />
+                            Enabled
+                          </label>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`admin-ad-${definition.id}-eyebrow`}
+                            className="block font-semibold text-[#374151]"
+                          >
+                            Eyebrow
+                          </label>
+                          <input
+                            id={`admin-ad-${definition.id}-eyebrow`}
+                            maxLength={64}
+                            value={slot.eyebrow}
+                            onChange={(event) =>
+                              updateAdSlot(definition.id, { eyebrow: event.target.value })
+                            }
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`admin-ad-${definition.id}-headline`}
+                            className="block font-semibold text-[#374151]"
+                          >
+                            Headline
+                          </label>
+                          <input
+                            id={`admin-ad-${definition.id}-headline`}
+                            maxLength={100}
+                            required
+                            value={slot.headline}
+                            onChange={(event) =>
+                              updateAdSlot(definition.id, { headline: event.target.value })
+                            }
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`admin-ad-${definition.id}-description`}
+                            className="block font-semibold text-[#374151]"
+                          >
+                            Description
+                          </label>
+                          <textarea
+                            id={`admin-ad-${definition.id}-description`}
+                            maxLength={240}
+                            rows={2}
+                            value={slot.description}
+                            onChange={(event) =>
+                              updateAdSlot(definition.id, { description: event.target.value })
+                            }
+                            className="mt-1 w-full resize-y rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`admin-ad-${definition.id}-image`}
+                            className="block font-semibold text-[#374151]"
+                          >
+                            Image URL (optional)
+                          </label>
+                          <input
+                            id={`admin-ad-${definition.id}-image`}
+                            type="text"
+                            inputMode="url"
+                            maxLength={500}
+                            value={slot.imageUrl}
+                            onChange={(event) =>
+                              updateAdSlot(definition.id, { imageUrl: event.target.value })
+                            }
+                            placeholder="https://example.com/banner.jpg or /images/banner.jpg"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`admin-ad-${definition.id}-click`}
+                            className="block font-semibold text-[#374151]"
+                          >
+                            Click-through URL (optional)
+                          </label>
+                          <input
+                            id={`admin-ad-${definition.id}-click`}
+                            type="text"
+                            inputMode="url"
+                            maxLength={500}
+                            value={slot.clickUrl}
+                            onChange={(event) =>
+                              updateAdSlot(definition.id, { clickUrl: event.target.value })
+                            }
+                            placeholder="https://example.com or /games"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-sm text-[#111827]"
+                          />
+                        </div>
+                      </fieldset>
+                    );
+                  })}
+                  <button
+                    type="submit"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#159E0D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#12850B] min-h-[42px]"
+                  >
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Save Advert Placements</span>
                   </button>
                 </form>
               </section>

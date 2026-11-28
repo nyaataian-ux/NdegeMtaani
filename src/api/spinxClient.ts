@@ -4,6 +4,9 @@ import type {
   AdminOverviewData,
   ConfigChangeLog,
   DemoConfig,
+  FootballConfig,
+  FootballSelection,
+  FootballStateSnapshot,
   MissionId,
   MissionsSnapshot,
   SimulatedWithdrawalRequest,
@@ -32,6 +35,13 @@ export interface AppBootstrapState {
   withdrawals: SimulatedWithdrawalRequest[];
   activeCrash: PublicCrashRound | null;
   missions: MissionsSnapshot;
+  football: FootballStateSnapshot;
+}
+
+export interface FootballApiState {
+  state: FootballStateSnapshot;
+  wallet: WalletState;
+  config: FootballConfig;
 }
 
 async function apiRequest<T>(
@@ -160,6 +170,25 @@ export function postDrawLotto(
   return apiRequest('/api/games/lotto/draw', {
     method: 'POST',
     body: JSON.stringify({ selectedNumbers }),
+  });
+}
+
+export function fetchFootballState(): Promise<FootballApiState> {
+  return apiRequest('/api/games/football/state');
+}
+
+export function postFootballBet(
+  matchId: string,
+  selection: FootballSelection,
+  stake: number
+): Promise<{
+  ok: true;
+  wallet: WalletState;
+  state: FootballStateSnapshot;
+}> {
+  return apiRequest('/api/games/football/bets', {
+    method: 'POST',
+    body: JSON.stringify({ matchId, selection, stake }),
   });
 }
 

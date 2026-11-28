@@ -117,6 +117,7 @@ export function ActivityTable({
                 { id: 'wheel', label: 'Spin & Win' },
                 { id: 'crash', label: 'Ndege Mtaani' },
                 { id: 'lotto', label: 'Lucky Lotto' },
+                { id: 'football', label: 'Virtual Football' },
               ] as { id: FilterGame; label: string }[]
             ).map((f) => (
               <button
@@ -140,8 +141,8 @@ export function ActivityTable({
                 No demo rounds recorded yet
               </p>
               <p className="mt-1 text-sm text-[#4B5563]">
-                Play a round in Spin & Win, Ndege Mtaani, or Lucky Lotto to populate
-                your session activity.
+                Play Spin & Win, Ndege Mtaani, Lucky Lotto, or Virtual Football to
+                populate your session activity.
               </p>
             </div>
           ) : (

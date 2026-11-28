@@ -448,9 +448,17 @@ export function CrashGame({
       ? groundRollY
       : startY - 20 - Math.pow(climbProgress, 0.8) * 184 + cruiseTurbulenceY;
 
-  // Idle parked state showcases plane soaring or poised on approach corridor
-  const planeBaseX = activeRound ? activePlaneBaseX : 194;
-  const planeBaseY = activeRound ? activePlaneBaseY : 234;
+  const chartPointX = activeRound ? activePlaneBaseX : 194;
+  const chartPointY = activeRound ? activePlaneBaseY : 234;
+  const airborneBlend = Math.max(0, Math.min(1, (progressRatio - 0.035) / 0.16));
+  const planeBaseX = activeRound
+    ? groundRollX + airborneBlend * (520 + climbProgress * 36 - groundRollX)
+    : 194;
+  const planeBaseY = activeRound
+    ? groundRollY +
+      airborneBlend * (82 - climbProgress * 30 - groundRollY) +
+      cruiseTurbulenceY * airborneBlend
+    : 234;
 
   // Realistic stall & spiral dive when crashed
   const crashDropProgress =
@@ -458,11 +466,11 @@ export function CrashGame({
   const planeX = planeBaseX + crashDropProgress * 54;
   const planeY = planeBaseY + crashDropProgress * crashDropProgress * 104;
 
-  // Bezier trajectory curve following actual liftoff point
-  const ctrlX = startX + (planeBaseX - startX) * 0.56;
-  const ctrlY = startY - (startY - planeBaseY) * 0.14;
-  const curvePath = `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${planeBaseX} ${planeBaseY}`;
-  const areaPath = `${curvePath} L ${planeBaseX} ${startY} L ${startX} ${startY} Z`;
+  // The graph tracks the multiplier while the aircraft moves through the sky.
+  const ctrlX = startX + (chartPointX - startX) * 0.56;
+  const ctrlY = startY - (startY - chartPointY) * 0.14;
+  const curvePath = `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${chartPointX} ${chartPointY}`;
+  const areaPath = `${curvePath} L ${chartPointX} ${startY} L ${startX} ${startY} Z`;
 
   // Authentic aerodynamic pitch & bank roll
   const rotationRamp = activeRound ? Math.max(0, (takeoffPhase - 0.35) / 0.65) : 1;
@@ -497,8 +505,10 @@ export function CrashGame({
   const shakeX = totalShakeAmp > 0 ? Math.sin(animTimeMs * 0.19) * totalShakeAmp : 0;
   const shakeY = totalShakeAmp > 0 ? Math.cos(animTimeMs * 0.23) * totalShakeAmp * 0.7 : 0;
 
-  // High-speed 3-blade propeller strobe spin
-  const propellerRotationDeg = reducedMotion ? 0 : animTimeMs * (isRunning ? 24 : 6);
+  // Propeller speed follows throttle while remaining numerically bounded.
+  const propellerRotationDeg = reducedMotion
+    ? 0
+    : (animTimeMs * (isRunning ? 24 : 6)) % 360;
 
   // Altitude camera parallax: skyline & runway drop subtly as aircraft climbs above clouds
   const altitudeDropPx = activeRound ? climbProgress * 18 : 0;
@@ -941,7 +951,7 @@ export function CrashGame({
                     strokeWidth="3.8"
                     strokeLinecap="round"
                   />
-                  <circle cx={planeBaseX} cy={planeBaseY} r="13" fill="url(#ndegeTipGlow)" />
+                  <circle cx={chartPointX} cy={chartPointY} r="13" fill="url(#ndegeTipGlow)" />
                 </>
               ) : (
                 <>

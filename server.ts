@@ -3,14 +3,17 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import path from 'node:path';
 import {
   buildAdminOverview,
+  advanceFootballServer,
   cashoutCrashRoundServer,
   claimAdminPasscodeServer,
   claimMissionRewardServer,
   getAdminAuthStatus,
+  getFootballStateServer,
   getPublicAppState,
   loginAdminServer,
   playLottoRoundServer,
   playWheelRoundServer,
+  placeFootballBetServer,
   requestWithdrawalServer,
   resetWalletServer,
   reviewWithdrawalAdmin,
@@ -153,6 +156,23 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  app.get('/api/games/football/state', (_req, res) => {
+    res.json(getFootballStateServer());
+  });
+
+  app.post('/api/games/football/bets', (req, res) => {
+    const result = placeFootballBetServer({
+      matchId: req.body?.matchId,
+      selection: req.body?.selection,
+      stake: Number(req.body?.stake),
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
   app.post('/api/missions/:id/claim', (req, res) => {
     const id = String(req.params.id || '');
     const result = claimMissionRewardServer(id);
@@ -247,6 +267,15 @@ async function startServer(): Promise<void> {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  advanceFootballServer();
+  setInterval(() => {
+    try {
+      advanceFootballServer();
+    } catch (error) {
+      console.error('Virtual football scheduler failed:', error);
+    }
+  }, 250);
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Bet Mtaani server running on http://0.0.0.0:${PORT}`);

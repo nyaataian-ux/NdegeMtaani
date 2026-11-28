@@ -1,5 +1,10 @@
 import { DEFAULT_LOTTO_REWARD_TABLE } from '../games/lotto/lottoEngine.ts';
 import { DEFAULT_WHEEL_SEGMENTS, validateWheelSegments } from '../games/wheel/wheelEngine.ts';
+import { getDefaultAdSlots, normalizeAdSlots } from '../ads/adConfig.ts';
+import {
+  DEFAULT_FOOTBALL_CONFIG,
+  normalizeFootballConfig,
+} from '../games/football/footballEngine.ts';
 import type {
   ConfigChangeLog,
   DemoConfig,
@@ -23,6 +28,11 @@ export function getDefaultDemoConfig(): DemoConfig {
     lottoEntryCost: 0,
     lottoRewardTable: { ...DEFAULT_LOTTO_REWARD_TABLE },
     sessionReminderMinutes: 20,
+    adSlots: getDefaultAdSlots(),
+    football: {
+      ...DEFAULT_FOOTBALL_CONFIG,
+      leagueNames: [...DEFAULT_FOOTBALL_CONFIG.leagueNames],
+    },
   };
 }
 
@@ -112,6 +122,8 @@ export function loadDemoConfig(): DemoConfig {
     lottoEntryCost,
     lottoRewardTable,
     sessionReminderMinutes,
+    adSlots: normalizeAdSlots(stored.adSlots),
+    football: normalizeFootballConfig(stored.football),
   };
 }
 

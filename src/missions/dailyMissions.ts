@@ -189,7 +189,7 @@ export function syncDailyCheckIn(
 
 export function recordGameMissionProgress(
   state: StoredMissionState,
-  game: GameId,
+  game: Exclude<GameId, 'football'>,
   todayKey = getNairobiDateKey()
 ): StoredMissionState {
   const synced = syncDailyCheckIn(state, todayKey).state;
