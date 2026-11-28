@@ -112,6 +112,16 @@ describe('Safaricom Daraja M-Pesa Express Sandbox & Callback flow', () => {
 
     const untrustedExternal = getMpesaDarajaStatus('https://evil.example.com');
     expect(untrustedExternal.callbackUrlReady).toBe(false);
+
+    process.env.MPESA_SHORTCODE = '***';
+    const invalidShortcode = getMpesaDarajaStatus(TEST_CLOUD_RUN_ORIGIN);
+    expect(invalidShortcode.stkConfigured).toBe(false);
+    expect(invalidShortcode.missingStkVars.some((v) => v.includes('MPESA_SHORTCODE'))).toBe(true);
+
+    process.env.MPESA_SHORTCODE = '"174379"';
+    const quotedShortcode = getMpesaDarajaStatus(TEST_CLOUD_RUN_ORIGIN);
+    expect(quotedShortcode.stkConfigured).toBe(true);
+    expect(quotedShortcode.shortcodeMasked).toBe('17***79');
   });
 
   it('maps Daraja result codes to clear user-facing payment messages', () => {

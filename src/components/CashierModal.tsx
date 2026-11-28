@@ -78,11 +78,16 @@ export function CashierModal({
       ? DEPOSIT_PRESETS_SANDBOX
       : DEPOSIT_PRESETS_PROD;
 
+  const validDeposits = mpesaDeposits.filter(
+    (d): d is MpesaDepositRecord =>
+      Boolean(d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string')
+  );
+
   const pendingStk =
     (activeCheckoutId
-      ? mpesaDeposits.find((d) => d.checkoutRequestId === activeCheckoutId)
+      ? validDeposits.find((d) => d.checkoutRequestId === activeCheckoutId)
       : null) ??
-    mpesaDeposits.find((d) => d.status === 'PENDING') ??
+    validDeposits.find((d) => d.status === 'PENDING') ??
     null;
 
   useEffect(() => {
@@ -98,7 +103,7 @@ export function CashierModal({
   // Surface outcome notice whenever the tracked checkout request finishes
   useEffect(() => {
     if (!isOpen || !activeCheckoutId) return;
-    const tracked = mpesaDeposits.find((d) => d.checkoutRequestId === activeCheckoutId);
+    const tracked = validDeposits.find((d) => d.checkoutRequestId === activeCheckoutId);
     if (!tracked || tracked.status === 'PENDING') return;
 
     if (tracked.status === 'COMPLETED') {
@@ -112,7 +117,7 @@ export function CashierModal({
         text: tracked.resultDesc || 'M-Pesa STK prompt was cancelled or failed.',
       });
     }
-  }, [isOpen, activeCheckoutId, mpesaDeposits]);
+  }, [isOpen, activeCheckoutId, validDeposits]);
 
   if (!isOpen) return null;
 
@@ -131,6 +136,11 @@ export function CashierModal({
       const res = await onMpesaStkDeposit(amount, phoneRef.trim());
       if (!res.ok) {
         setNotice({ type: 'error', text: res.error });
+      } else if (!res.deposit?.checkoutRequestId) {
+        setNotice({
+          type: 'error',
+          text: 'M-Pesa STK Push response was missing transaction details. Please retry.',
+        });
       } else {
         setActiveCheckoutId(res.deposit.checkoutRequestId);
       }
@@ -145,7 +155,7 @@ export function CashierModal({
     setBusy(true);
     try {
       const res = await onPollMpesaDeposit(targetId);
-      if (res.ok) {
+      if (res.ok && res.deposit?.checkoutRequestId) {
         setActiveCheckoutId(res.deposit.checkoutRequestId);
         if (res.deposit.status === 'COMPLETED') {
           setNotice({
@@ -158,8 +168,10 @@ export function CashierModal({
             text: res.deposit.resultDesc || 'M-Pesa transaction was not completed.',
           });
         }
-      } else {
+      } else if (!res.ok) {
         setNotice({ type: 'error', text: res.error });
+      } else {
+        setNotice({ type: 'error', text: 'Could not read M-Pesa transaction status.' });
       }
     } finally {
       setBusy(false);
@@ -533,13 +545,13 @@ export function CashierModal({
             </div>
           )}
 
-          {mpesaDeposits.length > 0 && mode === 'deposit' && (
+          {validDeposits.length > 0 && mode === 'deposit' && (
             <div className="border-t border-[#E2E8F0] pt-3 space-y-2">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">
                 Recent M-Pesa Transactions
               </p>
               <div className="max-h-36 overflow-y-auto divide-y divide-[#EDF0F4] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
-                {mpesaDeposits.slice(0, 5).map((dep) => (
+                {validDeposits.slice(0, 5).map((dep) => (
                   <div
                     key={dep.id}
                     className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]"

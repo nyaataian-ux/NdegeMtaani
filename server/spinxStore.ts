@@ -1531,7 +1531,6 @@ export function getPaymentCallbackHealth(requestOrigin?: string): {
   lastCallbackAt: string | null;
 } {
   const status = getMpesaDarajaStatus(requestOrigin);
-  const rawShortcode = process.env.MPESA_SHORTCODE?.trim() ?? '';
   return {
     ok: status.callbackSecretConfigured && status.callbackUrlReady,
     endpoint: '/api/payments/callback',
@@ -1541,7 +1540,7 @@ export function getPaymentCallbackHealth(requestOrigin?: string): {
     callbackSecretConfigured: status.callbackSecretConfigured,
     callbackUrlReady: status.callbackUrlReady,
     callbackUrl: status.callbackUrlDisplay ?? null,
-    shortcodeFormatValid: /^\d{5,7}$/.test(rawShortcode),
+    shortcodeFormatValid: !status.missingStkVars.some((v) => v.startsWith('MPESA_SHORTCODE')),
     totalCallbacksReceived: cachedState.mpesaCallbacks.length,
     lastCallbackAt: cachedState.mpesaCallbacks[0]?.receivedAt ?? null,
   };

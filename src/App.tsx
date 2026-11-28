@@ -109,17 +109,28 @@ export default function App() {
     fetchAppState()
       .then((data) => {
         if (!active) return;
-        setWallet(data.wallet);
-        setConfig(data.config);
-        setConfigLogs(data.configLogs);
-        setWithdrawals(data.withdrawals);
+        if (data.wallet && typeof data.wallet.balance === 'number') {
+          setWallet(data.wallet);
+        }
+        if (data.config) setConfig(data.config);
+        if (Array.isArray(data.configLogs)) setConfigLogs(data.configLogs);
+        if (Array.isArray(data.withdrawals)) setWithdrawals(data.withdrawals);
         if (Array.isArray(data.mpesaDeposits)) {
-          setMpesaDeposits(data.mpesaDeposits);
+          setMpesaDeposits(
+            data.mpesaDeposits.filter(
+              (d): d is MpesaDepositRecord =>
+                Boolean(
+                  d &&
+                    typeof d.checkoutRequestId === 'string' &&
+                    typeof d.status === 'string'
+                )
+            )
+          );
         }
         if (data.mpesaStatus) {
           setMpesaStatus(data.mpesaStatus);
         }
-        setActiveCrash(data.activeCrash);
+        setActiveCrash(data.activeCrash ?? null);
         if (data.missions) {
           setMissions(data.missions);
         }
@@ -298,10 +309,23 @@ export default function App() {
   );
 
   const upsertMpesaDeposit = useCallback((deposit: MpesaDepositRecord) => {
+    if (
+      !deposit ||
+      typeof deposit.checkoutRequestId !== 'string' ||
+      typeof deposit.status !== 'string'
+    ) {
+      return;
+    }
     setMpesaDeposits((prev) => {
-      const idx = prev.findIndex((d) => d.checkoutRequestId === deposit.checkoutRequestId);
-      if (idx === -1) return [deposit, ...prev].slice(0, 30);
-      const next = [...prev];
+      const cleanPrev = prev.filter(
+        (d): d is MpesaDepositRecord =>
+          Boolean(d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string')
+      );
+      const idx = cleanPrev.findIndex(
+        (d) => d.checkoutRequestId === deposit.checkoutRequestId
+      );
+      if (idx === -1) return [deposit, ...cleanPrev].slice(0, 30);
+      const next = [...cleanPrev];
       next[idx] = deposit;
       return next;
     });
@@ -316,7 +340,19 @@ export default function App() {
     > => {
       try {
         const res = await postMpesaStkPush(amount, phone);
-        setWallet(res.wallet);
+        if (res?.wallet && typeof res.wallet.balance === 'number') {
+          setWallet(res.wallet);
+        }
+        if (
+          !res?.deposit ||
+          typeof res.deposit.checkoutRequestId !== 'string' ||
+          typeof res.deposit.status !== 'string'
+        ) {
+          return {
+            ok: false,
+            error: 'M-Pesa request did not return a valid transaction record.',
+          };
+        }
         upsertMpesaDeposit(res.deposit);
         return { ok: true, deposit: res.deposit };
       } catch (err) {
@@ -337,7 +373,19 @@ export default function App() {
     > => {
       try {
         const res = await fetchMpesaStkStatus(checkoutRequestId);
-        setWallet(res.wallet);
+        if (res?.wallet && typeof res.wallet.balance === 'number') {
+          setWallet(res.wallet);
+        }
+        if (
+          !res?.deposit ||
+          typeof res.deposit.checkoutRequestId !== 'string' ||
+          typeof res.deposit.status !== 'string'
+        ) {
+          return {
+            ok: false,
+            error: 'Could not read M-Pesa transaction status.',
+          };
+        }
         upsertMpesaDeposit(res.deposit);
         return { ok: true, deposit: res.deposit };
       } catch (err) {
@@ -351,7 +399,10 @@ export default function App() {
   );
 
   const pendingMpesaIdsKey = mpesaDeposits
-    .filter((d) => d.status === 'PENDING')
+    .filter(
+      (d): d is MpesaDepositRecord =>
+        Boolean(d && d.status === 'PENDING' && typeof d.checkoutRequestId === 'string')
+    )
     .map((d) => d.checkoutRequestId)
     .join(',');
 
@@ -424,11 +475,13 @@ export default function App() {
       setWallet(res.wallet);
       setWithdrawals(res.withdrawals);
       setMpesaDeposits((prev) =>
-        prev.map((d) =>
-          d.status === 'PENDING'
-            ? { ...d, status: 'CANCELLED', resultDesc: 'Cancelled on wallet reset' }
-            : d
-        )
+        prev
+          .filter((d): d is MpesaDepositRecord => Boolean(d && typeof d.status === 'string'))
+          .map((d) =>
+            d.status === 'PENDING'
+              ? { ...d, status: 'CANCELLED', resultDesc: 'Cancelled on wallet reset' }
+              : d
+          )
       );
       setActiveCrash(null);
     } finally {
@@ -465,7 +518,14 @@ export default function App() {
       setConfigLogs(data.configLogs);
       setWithdrawals(data.withdrawals);
       if (Array.isArray(data.mpesaDeposits)) {
-        setMpesaDeposits(data.mpesaDeposits);
+        setMpesaDeposits(
+          data.mpesaDeposits.filter(
+            (d): d is MpesaDepositRecord =>
+              Boolean(
+                d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string'
+              )
+          )
+        );
       }
       if (data.mpesaStatus) {
         setMpesaStatus(data.mpesaStatus);

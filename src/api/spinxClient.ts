@@ -65,9 +65,11 @@ async function apiRequest<T>(
   const response = await fetch(url, { ...options, headers });
   const text = await response.text();
   let parsed: unknown = {};
+  let jsonValid = false;
   if (text) {
     try {
       parsed = JSON.parse(text);
+      jsonValid = true;
     } catch {
       parsed = { error: text };
     }
@@ -79,6 +81,21 @@ async function apiRequest<T>(
         ? (parsed as { error: string }).error
         : `Request failed (${response.status})`;
     throw new Error(errMsg);
+  }
+
+  if (text && !jsonValid) {
+    throw new Error('Unexpected non-JSON response from server.');
+  }
+
+  const parsedObj = parsed as { ok?: unknown; error?: unknown };
+  if (parsedObj && typeof parsedObj === 'object') {
+    if (parsedObj.ok === false || typeof parsedObj.error === 'string') {
+      throw new Error(
+        typeof parsedObj.error === 'string' && parsedObj.error.trim()
+          ? parsedObj.error
+          : 'Request failed.'
+      );
+    }
   }
 
   return parsed as T;

@@ -13,7 +13,18 @@ const KENYA_OFFSET_MS = 3 * 60 * 60 * 1000;
 let cachedToken: { token: string; expiresAtMs: number; envKey: string } | null = null;
 
 function envValue(name: string): string {
-  return process.env[name]?.trim() ?? '';
+  const raw = process.env[name]?.trim() ?? '';
+  if (
+    raw.length >= 2 &&
+    ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+  ) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
+}
+
+export function isValidShortcode(shortcode: string): boolean {
+  return /^\d{5,7}$/.test(shortcode.trim());
 }
 
 export function getMpesaEnvironment(): MpesaEnvironment {
@@ -161,6 +172,7 @@ export function getMpesaDarajaStatus(requestOrigin?: string): MpesaDarajaStatus 
   const initiatorName = envValue('MPESA_INITIATOR_NAME');
   const securityCredential = envValue('MPESA_SECURITY_CREDENTIAL');
   const b2cShortcode = envValue('MPESA_B2C_SHORTCODE') || shortcode;
+  const partyBOverride = envValue('MPESA_PARTY_B');
   const b2cResultUrl = resolveHttpsUrl(
     envValue('MPESA_B2C_RESULT_URL'),
     '/api/mpesa/b2c/result',
@@ -175,7 +187,14 @@ export function getMpesaDarajaStatus(requestOrigin?: string): MpesaDarajaStatus 
   const missingStkVars: string[] = [];
   if (!consumerKey) missingStkVars.push('MPESA_CONSUMER_KEY');
   if (!consumerSecret) missingStkVars.push('MPESA_CONSUMER_SECRET');
-  if (!shortcode) missingStkVars.push('MPESA_SHORTCODE');
+  if (!shortcode) {
+    missingStkVars.push('MPESA_SHORTCODE');
+  } else if (!isValidShortcode(shortcode)) {
+    missingStkVars.push('MPESA_SHORTCODE (must be 5-7 digits, e.g. 174379 in sandbox)');
+  }
+  if (partyBOverride && !isValidShortcode(partyBOverride)) {
+    missingStkVars.push('MPESA_PARTY_B (must be 5-7 digits)');
+  }
   if (!passkey) missingStkVars.push('MPESA_PASSKEY');
   if (!callbackSecret) missingStkVars.push('MPESA_CALLBACK_SECRET');
   if (!stkCallbackUrl) missingStkVars.push('MPESA_CALLBACK_URL (or HTTPS APP_URL)');
@@ -183,7 +202,11 @@ export function getMpesaDarajaStatus(requestOrigin?: string): MpesaDarajaStatus 
   const missingB2cVars: string[] = [];
   if (!consumerKey) missingB2cVars.push('MPESA_CONSUMER_KEY');
   if (!consumerSecret) missingB2cVars.push('MPESA_CONSUMER_SECRET');
-  if (!b2cShortcode) missingB2cVars.push('MPESA_B2C_SHORTCODE');
+  if (!b2cShortcode) {
+    missingB2cVars.push('MPESA_B2C_SHORTCODE');
+  } else if (!isValidShortcode(b2cShortcode)) {
+    missingB2cVars.push('MPESA_B2C_SHORTCODE (must be 5-7 digits)');
+  }
   if (!initiatorName) missingB2cVars.push('MPESA_INITIATOR_NAME');
   if (!securityCredential) missingB2cVars.push('MPESA_SECURITY_CREDENTIAL');
   if (!callbackSecret) missingB2cVars.push('MPESA_CALLBACK_SECRET');
@@ -422,14 +445,20 @@ export async function initiateStkPush(params: {
         environment: status.environment,
         httpStatus: response.status,
         responseCode: data.ResponseCode ?? null,
+        shortcodeMasked: status.shortcodeMasked,
         maskedPhone: maskKenyanMsisdn(params.msisdn),
       })
     );
-    throw new Error(
+    const rawMsg =
       data.errorMessage ||
-        data.ResponseDescription ||
-        `M-Pesa STK Push request rejected (${response.status}).`
-    );
+      data.ResponseDescription ||
+      `M-Pesa STK Push request rejected (${response.status}).`;
+    if (/BusinessShortCode/i.test(rawMsg)) {
+      throw new Error(
+        `Safaricom rejected BusinessShortCode (${status.shortcodeMasked ?? 'unset'}) in ${status.environment} mode: ${rawMsg}. Verify MPESA_SHORTCODE is 174379 for Daraja sandbox (or your approved Paybill/Till in production) and MPESA_PARTY_B is unset or matching.`
+      );
+    }
+    throw new Error(rawMsg);
   }
 
   console.info(

@@ -297,7 +297,12 @@ export function LobbyView({
 
   const slipRecent = recentActivity.slice(0, 6);
   const recentWithdrawals = withdrawals.slice(0, 3);
-  const latestMpesaDeposits = mpesaDeposits.slice(0, 2);
+  const latestMpesaDeposits = mpesaDeposits
+    .filter(
+      (d): d is MpesaDepositRecord =>
+        Boolean(d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string')
+    )
+    .slice(0, 2);
   const visibleCards =
     categoryFilter === 'all'
       ? GAME_CARDS
@@ -313,6 +318,11 @@ export function LobbyView({
         const res = await onMpesaStkDeposit(amount, phoneRefInput);
         if (!res.ok) {
           setCashierNotice({ type: 'error', text: res.error });
+        } else if (!res.deposit) {
+          setCashierNotice({
+            type: 'error',
+            text: 'M-Pesa request did not return a transaction record.',
+          });
         } else {
           setCashierNotice({
             type: 'ok',
