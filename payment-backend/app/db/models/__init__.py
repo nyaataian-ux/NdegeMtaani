@@ -201,7 +201,7 @@ class DepositRequest(Base):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     failed_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
@@ -329,7 +329,7 @@ class WithdrawalRequest(Base):
     admin_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -416,7 +416,7 @@ class JournalEntry(Base):
     created_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     approved_by: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
@@ -435,7 +435,7 @@ class JournalEntryLine(Base):
     credit_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     player_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("players.id", ondelete="SET NULL"), nullable=True, index=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
 
     # Relationships
@@ -463,7 +463,7 @@ class WalletLedger(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     reference_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)  # DepositRequest, WithdrawalRequest, GamingTransaction ID
     reference_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # DEPOSIT, WITHDRAWAL, GAMING, FEE, BONUS, etc.
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
 
     # Relationships
@@ -494,7 +494,7 @@ class GamingTransaction(Base):
     game_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     bet_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     round_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)  # Store odds, multiplier, etc.
+    meta: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)  # Store odds, multiplier, etc.
     idempotency_key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
     processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)

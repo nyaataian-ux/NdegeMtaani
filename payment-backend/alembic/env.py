@@ -75,4 +75,10 @@ if context.is_offline_mode():
     run_migrations_offline()
 else:
     import asyncio
+    import platform
+    
+    # On Windows, use SelectorEventLoop for psycopg async compatibility
+    if platform.system() == "Windows":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    
     asyncio.run(run_migrations_online())
