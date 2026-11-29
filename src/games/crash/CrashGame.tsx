@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Compass, Gauge, HandCoins, Plane, Play, TrendingUp } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Compass, Gauge, HandCoins, Plane, Play, Target, TrendingUp } from 'lucide-react';
 import type { PublicCrashRound } from '../../api/spinxClient';
 import { ResultMessage } from '../../components/ResultMessage';
 import { StakeSelector } from '../../components/StakeSelector';
@@ -20,6 +20,7 @@ import {
   multiplierAtElapsedMs,
   validateAutoCashOut,
 } from './crashEngine';
+import { getCrashSkyTheme } from './crashSky';
 
 interface CrashGameProps {
   balance: number;
@@ -40,10 +41,11 @@ interface CrashGameProps {
   >;
   onNavigate: (route: NavRoute) => void;
   onActiveStateChange?: (isActive: boolean) => void;
+  externalStake?: number;
+  onExternalStakeChange?: (stake: number) => void;
 }
 
 const MILESTONES = [1.5, 2, 5, 10];
-const CRASH_BG_IMAGE = '/src/assets/images/card_crash_flight_1795808812806.jpg';
 
 const SKY_STARS = [
   { x: 118, y: 36, r: 1.2 },
@@ -58,10 +60,6 @@ const SKY_STARS = [
   { x: 638, y: 40, r: 1.2 },
 ];
 
-const HORIZON_LIGHTS = [
-  92, 114, 136, 158, 184, 212, 240, 272, 306, 342, 378, 416, 452, 488, 524, 558, 590, 622,
-];
-
 const SPEED_STREAKS = [
   { x: 120, y: 74, len: 64 },
   { x: 260, y: 128, len: 82 },
@@ -72,11 +70,24 @@ const SPEED_STREAKS = [
   { x: 335, y: 58, len: 62 },
 ];
 
+const CHART_ORIGIN_X = 68;
+const CHART_BASE_Y = 278;
+const CHART_TOP_Y = 104;
+
+function progressForMultiplier(mult: number): number {
+  return Math.max(0, Math.min(1, Math.log(Math.max(1, mult)) / Math.log(10)));
+}
+
+function yForMultiplier(mult: number): number {
+  const ratio = progressForMultiplier(mult);
+  return CHART_BASE_Y - ratio * (CHART_BASE_Y - CHART_TOP_Y);
+}
+
 function GoldCoin({
   cx,
   cy,
-  rx = 16,
-  ry = 5.5,
+  rx = 12,
+  ry = 4.5,
   tilt = 0,
 }: {
   cx: number;
@@ -88,7 +99,7 @@ function GoldCoin({
   return (
     <g transform={`translate(${cx}, ${cy}) rotate(${tilt})`}>
       <path
-        d={`M ${-rx} 0 L ${-rx} 5 A ${rx} ${ry} 0 0 0 ${rx} 5 L ${rx} 0 Z`}
+        d={`M ${-rx} 0 L ${-rx} 4.5 A ${rx} ${ry} 0 0 0 ${rx} 4.5 L ${rx} 0 Z`}
         fill="url(#ndegeCoinEdge)"
         stroke="#78350F"
         strokeWidth="0.7"
@@ -128,8 +139,18 @@ export function CrashGame({
   onCashoutCrashRound,
   onNavigate,
   onActiveStateChange,
+  externalStake,
+  onExternalStakeChange,
 }: CrashGameProps) {
-  const [stakeInput, setStakeInput] = useState('100');
+  const [stakeInput, setStakeInput] = useState(() =>
+    externalStake !== undefined ? String(externalStake) : '100'
+  );
+
+  useEffect(() => {
+    if (externalStake !== undefined && Number(stakeInput) !== externalStake) {
+      setStakeInput(String(externalStake));
+    }
+  }, [externalStake]); // eslint-disable-line react-hooks/exhaustive-deps
   const [autoEnabled, setAutoEnabled] = useState(true);
   const [autoInput, setAutoInput] = useState('2.00');
   const [activeRound, setActiveRound] = useState<PublicCrashRound | null>(
@@ -142,7 +163,7 @@ export function CrashGame({
   const [crashAgeMs, setCrashAgeMs] = useState(0);
   const [cashoutAgeMs, setCashoutAgeMs] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [bgFailed, setBgFailed] = useState(false);
+  const [skyNow, setSkyNow] = useState<Date>(() => new Date());
   const [isCashingOut, setIsCashingOut] = useState(false);
   const [lastResult, setLastResult] = useState<{
     outcome: RoundOutcome;
@@ -150,6 +171,16 @@ export function CrashGame({
     detail: string;
     netChange: number;
   } | null>(null);
+
+  // Sync sky lighting to local real-world time of day
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setSkyNow(new Date());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const skyTheme = useMemo(() => getCrashSkyTheme(skyNow), [skyNow]);
 
   const settledGuardRef = useRef<Set<string>>(new Set());
   const roundRef = useRef<PublicCrashRound | null>(initialActiveCrash);
@@ -201,6 +232,22 @@ export function CrashGame({
     [onActiveStateChange, soundEnabled]
   );
 
+  const resetToIdle = useCallback(() => {
+    roundRef.current = null;
+    crashTimestampRef.current = null;
+    cashoutTimestampRef.current = null;
+    lastMilestonePlayedRef.current = 0;
+    setActiveRound(null);
+    setIsCashingOut(false);
+    setDisplayMultiplier(1.0);
+    setCrashAgeMs(0);
+    setCashoutAgeMs(0);
+    setErrorMsg(null);
+    setLastResult(null);
+    onActiveStateChange?.(false);
+    stopFlightEngineSound();
+  }, [onActiveStateChange]);
+
   // Resume active server flight if component mounts mid-round
   useEffect(() => {
     if (
@@ -227,7 +274,7 @@ export function CrashGame({
     };
   }, [activeRound?.roundId, activeRound?.status, activeRound?.settled, soundEnabled]);
 
-  // Idle / Post-Flight animation loop (propeller idle, runway strobes, crash debris & cashout coins)
+  // Idle / Post-Flight animation loop
   useEffect(() => {
     if (reducedMotion) return;
     if (activeRound?.status === 'RUNNING') return;
@@ -294,6 +341,8 @@ export function CrashGame({
       if (cancelled || !res.ok) return;
       if (res.settled && res.round) {
         finalizeRound(res.round);
+      } else if (res.round === null && !res.settled) {
+        resetToIdle();
       } else if (res.round && reducedMotion) {
         setDisplayMultiplier(res.round.currentMultiplier);
       }
@@ -314,6 +363,7 @@ export function CrashGame({
     finalizeRound,
     onTickCrashRound,
     reducedMotion,
+    resetToIdle,
     soundEnabled,
   ]);
 
@@ -340,6 +390,21 @@ export function CrashGame({
 
     const started = await onStartCrashRound(parsedStake, autoValue);
     if (!started.ok) {
+      if (/already active/i.test(started.error)) {
+        const synced = await onTickCrashRound();
+        if (synced.ok && synced.settled && synced.round) {
+          finalizeRound(synced.round);
+          return;
+        }
+        if (synced.ok && synced.round && synced.round.status === 'RUNNING') {
+          roundRef.current = synced.round;
+          setActiveRound(synced.round);
+          setDisplayMultiplier(synced.round.currentMultiplier);
+          onActiveStateChange?.(true);
+          setErrorMsg(null);
+          return;
+        }
+      }
       setErrorMsg(started.error);
       return;
     }
@@ -359,8 +424,10 @@ export function CrashGame({
     autoEnabled,
     autoInput,
     balance,
+    finalizeRound,
     onActiveStateChange,
     onStartCrashRound,
+    onTickCrashRound,
     pausedForBreak,
     soundEnabled,
     stakeInput,
@@ -368,20 +435,31 @@ export function CrashGame({
 
   const handleCashOut = useCallback(async () => {
     const current = roundRef.current;
-    if (!current || current.status !== 'RUNNING' || current.settled || isCashingOut) {
+    if (isCashingOut) return;
+    if (!current || current.status !== 'RUNNING' || current.settled) {
+      resetToIdle();
       return;
     }
 
     setIsCashingOut(true);
     const result = await onCashoutCrashRound();
     if (!result.ok) {
+      if (/no active/i.test(result.error)) {
+        const synced = await onTickCrashRound();
+        if (synced.ok && synced.settled && synced.round) {
+          finalizeRound(synced.round);
+          return;
+        }
+        resetToIdle();
+        return;
+      }
       setIsCashingOut(false);
       setErrorMsg(result.error);
       return;
     }
 
     finalizeRound(result.round);
-  }, [finalizeRound, isCashingOut, onCashoutCrashRound]);
+  }, [finalizeRound, isCashingOut, onCashoutCrashRound, onTickCrashRound, resetToIdle]);
 
   // Keyboard Spacebar shortcut for rapid Takeoff / Cash Out
   useEffect(() => {
@@ -414,65 +492,60 @@ export function CrashGame({
   const isCashedOut = activeRound?.status === 'CASHED_OUT';
 
   // Logarithmic multiplier progress [0..1] up to 10x+
-  const progressRatio = Math.min(1, Math.log(Math.max(1, displayMultiplier)) / Math.log(10));
+  const progressRatio = progressForMultiplier(displayMultiplier);
   const takeoffPhase = activeRound ? Math.min(1, progressRatio / 0.055) : 0;
   const climbProgress = activeRound
     ? Math.max(0, (progressRatio - 0.055) / 0.945)
     : 0;
-  // Landing gear retracts smoothly right after liftoff
   const gearExtension = !activeRound
     ? 1
     : isCrashed
       ? 0
       : Math.max(0, 1 - Math.max(0, (progressRatio - 0.045) / 0.055));
 
-  // Runway origin and flight coordinates
-  const startX = 68;
-  const startY = 286;
+  // Mathematically aligned flight coordinates & Y-axis altitude ticks
   const cruiseTurbulenceY =
     isRunning && !reducedMotion && progressRatio > 0.06
-      ? Math.sin(animTimeMs * 0.0052) * (2.6 + progressRatio * 3.0) +
-        Math.cos(animTimeMs * 0.011) * 1.1
+      ? Math.sin(animTimeMs * 0.0052) * (2.4 + progressRatio * 2.8) +
+        Math.cos(animTimeMs * 0.011) * 1.0
       : 0;
 
-  // During takeoff roll (progressRatio < 0.055) plane stays on runway before pitching into climb
-  const groundRollX = startX + 36 + takeoffPhase * 52;
-  const groundRollY = startY - 12 - Math.pow(takeoffPhase, 2.2) * 8;
+  const groundRollX = CHART_ORIGIN_X + 36 + takeoffPhase * 52;
+  const groundRollY = CHART_BASE_Y - 6 - Math.pow(takeoffPhase, 2.2) * 8;
 
   const activePlaneBaseX =
     progressRatio < 0.055
       ? groundRollX
-      : startX + 88 + Math.pow(climbProgress, 0.92) * 412;
+      : CHART_ORIGIN_X + 88 + Math.pow(climbProgress, 0.92) * 432;
   const activePlaneBaseY =
     progressRatio < 0.055
       ? groundRollY
-      : startY - 20 - Math.pow(climbProgress, 0.8) * 184 + cruiseTurbulenceY;
+      : yForMultiplier(displayMultiplier) + cruiseTurbulenceY;
 
-  const chartPointX = activeRound ? activePlaneBaseX : 194;
-  const chartPointY = activeRound ? activePlaneBaseY : 234;
+  const chartPointX = activeRound ? activePlaneBaseX : 202;
+  const chartPointY = activeRound ? activePlaneBaseY : 226;
   const airborneBlend = Math.max(0, Math.min(1, (progressRatio - 0.035) / 0.16));
   const planeBaseX = activeRound
-    ? groundRollX + airborneBlend * (520 + climbProgress * 36 - groundRollX)
-    : 194;
+    ? groundRollX + airborneBlend * (Math.min(584, activePlaneBaseX) - groundRollX)
+    : 202;
   const planeBaseY = activeRound
     ? groundRollY +
-      airborneBlend * (82 - climbProgress * 30 - groundRollY) +
+      airborneBlend * (Math.max(106, activePlaneBaseY) - groundRollY) +
       cruiseTurbulenceY * airborneBlend
-    : 234;
+    : 226;
 
-  // Realistic stall & spiral dive when crashed
+  // Stall & dive on crash
   const crashDropProgress =
     isCrashed && !reducedMotion ? Math.min(1, crashAgeMs / 1050) : 0;
   const planeX = planeBaseX + crashDropProgress * 54;
-  const planeY = planeBaseY + crashDropProgress * crashDropProgress * 104;
+  const planeY = planeBaseY + crashDropProgress * crashDropProgress * 98;
 
-  // The graph tracks the multiplier while the aircraft moves through the sky.
-  const ctrlX = startX + (chartPointX - startX) * 0.56;
-  const ctrlY = startY - (startY - chartPointY) * 0.14;
-  const curvePath = `M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${chartPointX} ${chartPointY}`;
-  const areaPath = `${curvePath} L ${chartPointX} ${startY} L ${startX} ${startY} Z`;
+  const ctrlX = CHART_ORIGIN_X + (chartPointX - CHART_ORIGIN_X) * 0.56;
+  const ctrlY = CHART_BASE_Y - (CHART_BASE_Y - chartPointY) * 0.14;
+  const curvePath = `M ${CHART_ORIGIN_X} ${CHART_BASE_Y} Q ${ctrlX} ${ctrlY} ${chartPointX} ${chartPointY}`;
+  const areaPath = `${curvePath} L ${chartPointX} ${CHART_BASE_Y} L ${CHART_ORIGIN_X} ${CHART_BASE_Y} Z`;
 
-  // Authentic aerodynamic pitch & bank roll
+  // Aerodynamic pitch & bank roll
   const rotationRamp = activeRound ? Math.max(0, (takeoffPhase - 0.35) / 0.65) : 1;
   const turbulencePitch =
     isRunning && !reducedMotion && progressRatio > 0.06
@@ -486,7 +559,6 @@ export function CrashGame({
         ? -rotationRamp * 12
         : -12 - Math.min(13, climbProgress * 14) + turbulencePitch;
 
-  // Subtle wing banking oscillation (simulates 3D roll perspective)
   const wingRollScale =
     isRunning && !reducedMotion && progressRatio > 0.08
       ? 1 + Math.sin(animTimeMs * 0.0038) * 0.14
@@ -494,7 +566,7 @@ export function CrashGame({
         ? 0.72
         : 1;
 
-  // Camera micro-shake on high speed (>4.5x) & crash impact recoil
+  // Camera shake on >4.5x speed & crash impact
   const crashShakeActive = isCrashed && !reducedMotion && crashAgeMs < 460;
   const crashShakeAmp = crashShakeActive ? (1 - crashAgeMs / 460) * 6.5 : 0;
   const speedShakeAmp =
@@ -505,25 +577,21 @@ export function CrashGame({
   const shakeX = totalShakeAmp > 0 ? Math.sin(animTimeMs * 0.19) * totalShakeAmp : 0;
   const shakeY = totalShakeAmp > 0 ? Math.cos(animTimeMs * 0.23) * totalShakeAmp * 0.7 : 0;
 
-  // Propeller speed follows throttle while remaining numerically bounded.
   const propellerRotationDeg = reducedMotion
     ? 0
     : (animTimeMs * (isRunning ? 24 : 6)) % 360;
 
-  // Altitude camera parallax: skyline & runway drop subtly as aircraft climbs above clouds
   const altitudeDropPx = activeRound ? climbProgress * 18 : 0;
   const airspeedKts = activeRound ? Math.round(progressRatio * 185) : 0;
   const altitudeFt = activeRound ? Math.round(climbProgress * 12000) : 0;
   const pitchDisplay = (-climbPitchDeg).toFixed(1);
 
-  // Multi-layer parallax scrolling driven by airspeed
   const cloudSpeed = isRunning ? 0.07 + progressRatio * 0.17 : 0.014;
   const cloudShiftFar = reducedMotion ? 0 : (animTimeMs * cloudSpeed * 0.42) % 760;
   const cloudShiftMid = reducedMotion ? 0 : (animTimeMs * cloudSpeed * 0.85) % 760;
   const cloudShiftNear = reducedMotion ? 0 : (animTimeMs * cloudSpeed * 1.45) % 760;
   const runwayScrollX = reducedMotion ? 0 : (animTimeMs * (isRunning ? 0.34 : 0.04)) % 44;
 
-  // Persistent billowing aerodynamic vapor contrail puffs
   const contrailPuffs =
     (isRunning || !activeRound) && !reducedMotion
       ? Array.from({ length: 12 }, (_, i) => {
@@ -531,14 +599,16 @@ export function CrashGame({
           const isGroundDust = activeRound && progressRatio < 0.06;
           return {
             cx: -38 - phase * (isGroundDust ? 78 : 128),
-            cy: (isGroundDust ? 15 : 4) + phase * (isGroundDust ? 4 : 22) + Math.sin(phase * 7 + i) * 2.8,
+            cy:
+              (isGroundDust ? 15 : 4) +
+              phase * (isGroundDust ? 4 : 22) +
+              Math.sin(phase * 7 + i) * 2.8,
             r: 2.8 + phase * (isGroundDust ? 6.5 : 10.5),
             opacity: (1 - phase) * (isRunning ? 0.55 : 0.24),
           };
         })
       : [];
 
-  // Cashout golden celebration coin shower
   const cashoutProgress = isCashedOut
     ? reducedMotion
       ? 0.5
@@ -557,7 +627,6 @@ export function CrashGame({
       })
     : [];
 
-  // Crash shockwave particles
   const explosionProgress = isCrashed
     ? reducedMotion
       ? 0.6
@@ -565,19 +634,63 @@ export function CrashGame({
     : 0;
   const sparkAngles = [12, 48, 86, 122, 160, 198, 236, 274, 312, 344];
 
-  const liveReturn = activeRound
-    ? calculateCrashReturn(activeRound.stake, displayMultiplier)
-    : 0;
   const parsedPreviewStake = Number(stakeInput);
   const safePreviewStake =
     Number.isInteger(parsedPreviewStake) && parsedPreviewStake >= MIN_DEMO_STAKE
       ? parsedPreviewStake
       : 100;
+  const effectiveStake = activeRound ? activeRound.stake : safePreviewStake;
+  const liveReturn = activeRound
+    ? calculateCrashReturn(activeRound.stake, displayMultiplier)
+    : 0;
   const hudAmount = activeRound
     ? liveReturn
     : calculateCrashReturn(safePreviewStake, displayMultiplier);
 
-  const recentCrash = recentRounds.slice(0, 7);
+  const parsedAutoValue = autoEnabled ? Number(autoInput) : null;
+  const validAutoTarget =
+    parsedAutoValue !== null && validateAutoCashOut(parsedAutoValue).valid
+      ? parsedAutoValue
+      : null;
+  const autoTargetPayout =
+    validAutoTarget !== null ? calculateCrashReturn(effectiveStake, validAutoTarget) : null;
+  const autoLineY =
+    validAutoTarget !== null && validAutoTarget <= 10 ? yForMultiplier(validAutoTarget) : null;
+
+  const targetProgressPct =
+    validAutoTarget !== null && validAutoTarget > 1
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            ((Math.log(Math.max(1, displayMultiplier)) / Math.log(validAutoTarget)) * 100)
+          )
+        )
+      : Math.round(progressRatio * 100);
+
+  const recentCrash = recentRounds.slice(0, 8);
+  const sessionStats = useMemo(() => {
+    let bestMult = 0;
+    for (const r of recentRounds) {
+      const m =
+        typeof r.auditDetails?.cashoutMultiplier === 'number'
+          ? Number(r.auditDetails.cashoutMultiplier)
+          : 0;
+      if (r.outcome === 'WIN' && m > bestMult) {
+        bestMult = m;
+      }
+    }
+    const last = recentRounds[0] ?? null;
+    return {
+      count: recentRounds.length,
+      bestMult: bestMult > 0 ? `${bestMult.toFixed(2)}×` : '—',
+      lastLabel: last
+        ? typeof last.auditDetails?.crashPoint === 'number'
+          ? `${Number(last.auditDetails.crashPoint).toFixed(2)}×`
+          : last.resultSummary
+        : '—',
+    };
+  }, [recentRounds]);
 
   const statusLabel = isRunning
     ? 'IN FLIGHT'
@@ -587,100 +700,234 @@ export function CrashGame({
         ? 'CASHED OUT'
         : 'READY FOR TAKEOFF';
 
+  // Real-life daylight/night sky synced to current local clock
+  const stageSkyStyle = useMemo(
+    () => ({
+      background: `linear-gradient(180deg, ${skyTheme.skyTop} 0%, ${skyTheme.skyMid} 54%, ${skyTheme.skyHorizon} 100%)`,
+    }),
+    [skyTheme.skyHorizon, skyTheme.skyMid, skyTheme.skyTop]
+  );
+
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-      {/* Left: Ndege Mtaani Stadium Sky Arena */}
-      <div className="lg:col-span-7 rounded-xl border border-[#E2E7EE] bg-white p-4 sm:p-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="grid grid-cols-1 gap-3.5 sm:gap-5 lg:grid-cols-12 items-start">
+      {/* Left Top: Ndege Mtaani Flight Arena */}
+      <div className="order-1 lg:order-none lg:col-span-7 lg:col-start-1 lg:row-start-1 rounded-xl border border-[#D6DEE8] bg-white p-3 sm:p-5 shadow-xs">
+        {/* Arena Header + Recent Crash History */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-xl font-bold text-[#111827]">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#111827]">
               Ndege Mtaani
             </h2>
-            <p className="mt-0.5 text-xs text-[#4B5563]">
-              Emerald flight multiplier · Crash point locked server-side before takeoff
+            <p className="hidden sm:block mt-0.5 text-xs text-[#4B5563]">
+              Flight multiplier · Crash point locked server-side before takeoff
             </p>
           </div>
+
           {recentCrash.length > 0 && (
-            <div className="flex items-center gap-2 text-xs text-[#4B5563] overflow-x-auto max-w-full">
-              <span className="shrink-0 font-medium">Recent:</span>
-              {recentCrash.map((r, idx) => (
-                <span key={r.roundId} className="inline-flex items-center gap-2 shrink-0">
-                  {idx > 0 && <span aria-hidden="true">·</span>}
-                  <span
-                    className={`font-mono-tabular font-bold ${
-                      r.outcome === 'WIN' ? 'text-[#159E0D]' : 'text-[#DC2626]'
-                    }`}
-                  >
-                    {typeof r.auditDetails?.crashPoint === 'number'
-                      ? `${Number(r.auditDetails.crashPoint).toFixed(2)}×`
-                      : r.resultSummary}
+            <div className="flex items-center gap-2 text-xs text-[#4B5563] overflow-x-auto max-w-full pb-0.5">
+              <span className="shrink-0 font-medium text-[#6B7280]">History:</span>
+              {recentCrash.map((r, idx) => {
+                const pt =
+                  typeof r.auditDetails?.crashPoint === 'number'
+                    ? Number(r.auditDetails.crashPoint)
+                    : null;
+                const tierColor =
+                  pt !== null && pt >= 5
+                    ? 'text-[#B45309]'
+                    : r.outcome === 'WIN' || (pt !== null && pt >= 2)
+                      ? 'text-[#159E0D]'
+                      : 'text-[#DC2626]';
+                return (
+                  <span key={r.roundId} className="inline-flex items-center gap-2 shrink-0">
+                    {idx > 0 && <span aria-hidden="true" className="text-[#CBD5E1]">·</span>}
+                    <span className={`font-mono-tabular font-bold ${tierColor}`}>
+                      {pt !== null ? `${pt.toFixed(2)}×` : r.resultSummary}
+                    </span>
                   </span>
-                </span>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
-        {/* Ndege Mtaani Visual Stage */}
+        {/* Clean Real-Life Sky Flight Stage */}
         <div
-          className={`relative mt-4 overflow-hidden rounded-xl border transition-colors ${
+          style={stageSkyStyle}
+          className={`relative mt-2.5 sm:mt-4 overflow-hidden rounded-xl border transition-colors ${
             isCrashed
-              ? 'border-[#DC2626]/80 bg-[#12070B]'
+              ? 'border-[#DC2626]/80'
               : isCashedOut
-                ? 'border-[#16C172]/80 bg-[#04110B]'
-                : 'border-[#163623] bg-[#040D08]'
+                ? 'border-[#159E0D]'
+                : skyTheme.stageBorderClass
           }`}
         >
-          {!bgFailed && (
-            <img
-              src={CRASH_BG_IMAGE}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              onError={() => setBgFailed(true)}
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-22 mix-blend-luminosity"
-            />
-          )}
-
-          {/* Deep emerald-obsidian twilight scrim */}
+          {/* Subtle high-altitude darkening & crash alert wash */}
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 ${
-              isCrashed
-                ? 'bg-[radial-gradient(ellipse_at_52%_48%,rgba(220,38,38,0.3)_0%,rgba(14,7,10,0.92)_68%,#060508_100%)]'
-                : 'bg-[radial-gradient(ellipse_at_54%_46%,rgba(21,158,13,0.34)_0%,rgba(6,28,16,0.88)_55%,#030906_100%)]'
-            }`}
+            className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+            style={{
+              background: isCrashed
+                ? 'radial-gradient(ellipse at 55% 45%, rgba(185,28,28,0.42) 0%, rgba(15,23,42,0.56) 100%)'
+                : activeRound && climbProgress > 0.4
+                  ? `linear-gradient(180deg, rgba(15,23,42,${Math.min(0.32, (climbProgress - 0.4) * 0.45)}) 0%, rgba(15,23,42,0) 75%)`
+                  : 'none',
+            }}
           />
 
-          {/* Top-left Unboxed Bet Mtaani Logo + Tagline */}
-          <div className="pointer-events-none absolute left-4 top-3 z-20 flex flex-col items-start">
-            <img
-              src="/assets/aistudio/Bet_Mtaani_Crown_Kickoff_Logo_67fafed5.webp"
-              alt="Bet Mtaani"
-              className="h-11 w-auto sm:h-14 object-contain mix-blend-lighten"
-            />
-            <span className="mt-0.5 text-[10px] sm:text-[11px] font-bold italic tracking-wide text-[#F8FAFC] drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-              Play. Win. Anytime, Anywhere!
-            </span>
+          {/* Top HUD Bar: Quiet Time-of-Day Label + Crisp Unobstructed Multiplier Readout */}
+          <div className="pointer-events-none relative z-20 flex flex-wrap items-start justify-between gap-3 px-4 pt-3.5 sm:px-5 sm:pt-4">
+            <div
+              className={`flex items-center gap-2 text-xs font-semibold ${
+                skyTheme.isLightSky && !isCrashed ? 'text-[#0F172A]' : 'text-[#F8FAFC]/90'
+              }`}
+            >
+              <span className="font-mono-tabular">{skyTheme.timeFormatted}</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span>{skyTheme.label}</span>
+            </div>
+
+            {/* Clean Non-Blocking Upper Airspace Multiplier HUD */}
+            <div className="flex flex-col items-end text-right">
+              <div className="flex items-center gap-2 text-[11px] font-bold tracking-[0.12em]">
+                <span
+                  className={
+                    isCrashed
+                      ? skyTheme.isLightSky
+                        ? 'text-[#991B1B]'
+                        : 'text-[#FCA5A5]'
+                      : isCashedOut
+                        ? skyTheme.isLightSky
+                          ? 'text-[#065F46]'
+                          : 'text-[#86EFAC]'
+                        : isRunning
+                          ? skyTheme.isLightSky
+                            ? 'text-[#065F46]'
+                            : 'text-[#4ADE80]'
+                          : skyTheme.isLightSky
+                            ? 'text-[#0F172A]'
+                            : 'text-[#E2E8F0]'
+                  }
+                >
+                  {statusLabel}
+                </span>
+                {validAutoTarget !== null && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={skyTheme.isLightSky && !isCrashed ? 'text-[#0F172A]/35' : 'text-white/30'}
+                    >
+                      ·
+                    </span>
+                    <span
+                      className={`font-mono-tabular ${
+                        skyTheme.isLightSky && !isCrashed ? 'text-[#92400E]' : 'text-[#FDE047]'
+                      }`}
+                    >
+                      AUTO {validAutoTarget.toFixed(2)}×
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div
+                className={`mt-0.5 font-mono-tabular text-4xl sm:text-5xl font-black tracking-tight leading-none ${
+                  isCrashed
+                    ? skyTheme.isLightSky
+                      ? 'text-[#B91C1C]'
+                      : 'text-[#F87171]'
+                    : skyTheme.isLightSky
+                      ? 'text-[#052E16]'
+                      : displayMultiplier >= 5
+                        ? 'text-[#FDE047]'
+                        : 'text-[#4ADE80]'
+                }`}
+              >
+                {displayMultiplier.toFixed(2)}×
+              </div>
+
+              <div
+                className={`mt-1 font-mono-tabular text-xs sm:text-sm font-semibold ${
+                  skyTheme.isLightSky && !isCrashed ? 'text-[#0F172A]' : 'text-[#F8FAFC]'
+                }`}
+              >
+                {activeRound ? (
+                  <span>
+                    {isCrashed ? 'Lost Stake: ' : 'Live Return: '}
+                    <strong
+                      className={
+                        isCrashed
+                          ? skyTheme.isLightSky
+                            ? 'text-[#991B1B]'
+                            : 'text-[#FCA5A5]'
+                          : skyTheme.isLightSky
+                            ? 'text-[#065F46]'
+                            : 'text-[#FDE047]'
+                      }
+                    >
+                      {(isCrashed ? activeRound.stake : hudAmount).toLocaleString()} Ksh
+                    </strong>
+                  </span>
+                ) : (
+                  <span className={skyTheme.isLightSky ? 'text-[#1E293B]' : 'text-[#CBD5E1]'}>
+                    Stake {safePreviewStake.toLocaleString()} Ksh · Projected{' '}
+                    <strong className={skyTheme.isLightSky ? 'text-[#065F46]' : 'text-[#FDE047]'}>
+                      {autoTargetPayout
+                        ? `${autoTargetPayout.toLocaleString()} Ksh @ ${validAutoTarget?.toFixed(2)}×`
+                        : `${hudAmount.toLocaleString()} Ksh`}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
 
           <svg
-            viewBox="0 0 680 350"
+            viewBox="0 0 680 326"
             role="img"
             aria-label={`Ndege Mtaani flight chart showing ${displayMultiplier.toFixed(2)}x multiplier`}
-            className="relative z-10 block w-full h-auto"
+            className="relative z-10 -mt-3 block w-full h-auto"
           >
             <defs>
+              <radialGradient id="ndegeSunGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor={skyTheme.sunColor} stopOpacity="1" />
+                <stop offset="32%" stopColor={skyTheme.sunGlow} stopOpacity="0.65" />
+                <stop offset="100%" stopColor={skyTheme.sunGlow} stopOpacity="0" />
+              </radialGradient>
               <linearGradient id="ndegeCurveGrad" x1="0" y1="1" x2="1" y2="0">
-                <stop offset="0%" stopColor={isCrashed ? '#F87171' : '#16A34A'} />
-                <stop offset="55%" stopColor={isCrashed ? '#EF4444' : '#22C55E'} />
-                <stop offset="100%" stopColor={isCrashed ? '#FCA5A5' : '#86EFAC'} />
+                <stop
+                  offset="0%"
+                  stopColor={isCrashed ? '#DC2626' : skyTheme.isLightSky ? '#047857' : '#16A34A'}
+                />
+                <stop
+                  offset="55%"
+                  stopColor={
+                    isCrashed
+                      ? '#EF4444'
+                      : displayMultiplier >= 5
+                        ? '#D97706'
+                        : skyTheme.isLightSky
+                          ? '#15803D'
+                          : '#22C55E'
+                  }
+                />
+                <stop
+                  offset="100%"
+                  stopColor={
+                    isCrashed
+                      ? '#FCA5A5'
+                      : displayMultiplier >= 5
+                        ? '#FEF08A'
+                        : skyTheme.isLightSky
+                          ? '#159E0D'
+                          : '#86EFAC'
+                  }
+                />
               </linearGradient>
               <linearGradient id="ndegeAreaGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop
                   offset="0%"
-                  stopColor={isCrashed ? '#EF4444' : '#22C55E'}
-                  stopOpacity="0.28"
+                  stopColor={isCrashed ? '#EF4444' : displayMultiplier >= 5 ? '#F59E0B' : '#22C55E'}
+                  stopOpacity="0.26"
                 />
                 <stop
                   offset="100%"
@@ -689,11 +936,11 @@ export function CrashGame({
                 />
               </linearGradient>
               <linearGradient id="ndegeHorizonGold" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.1" />
+                <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.15" />
                 <stop offset="22%" stopColor="#FDE047" stopOpacity="0.85" />
                 <stop offset="50%" stopColor="#FEF9C3" stopOpacity="1" />
                 <stop offset="78%" stopColor="#FDE047" stopOpacity="0.85" />
-                <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.1" />
+                <stop offset="100%" stopColor="#F59E0B" stopOpacity="0.15" />
               </linearGradient>
               <linearGradient id="ndegeFuselage" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#FF5263" />
@@ -737,63 +984,73 @@ export function CrashGame({
               </linearGradient>
             </defs>
 
-            {/* Camera Shake Container for High-Speed Buffet & Crash Impact */}
             <g transform={`translate(${shakeX}, ${shakeY})`}>
-              {/* Atmospheric green spotlight beams */}
-              <g opacity={isCrashed ? '0.08' : '0.28'}>
-                <polygon points="80,0 260,0 410,286 240,286" fill="#22C55E" fillOpacity="0.14" />
-                <polygon points="480,0 640,0 500,286 380,286" fill="#4ADE80" fillOpacity="0.12" />
-              </g>
+              {/* Real-life Sun or Moon synced to time of day */}
+              {skyTheme.sunVisible && (
+                <g transform={`translate(${skyTheme.sunX}, ${skyTheme.sunY})`}>
+                  <circle r="54" fill="url(#ndegeSunGlow)" opacity="0.65" />
+                  <circle r="15" fill={skyTheme.sunColor} />
+                </g>
+              )}
 
-              {/* High-altitude starfield brightening as plane ascends */}
-              <g opacity={activeRound ? Math.min(0.7, climbProgress * 0.7) : 0.18}>
-                {SKY_STARS.map((s, idx) => (
-                  <circle
-                    key={idx}
-                    cx={(s.x - cloudShiftFar * 0.25 + 680) % 680}
-                    cy={s.y}
-                    r={s.r}
-                    fill="#ECFDF5"
-                  />
-                ))}
-              </g>
+              {skyTheme.moonVisible && (
+                <g transform={`translate(${skyTheme.moonX}, ${skyTheme.moonY})`} opacity={skyTheme.moonOpacity}>
+                  <circle r="14" fill="#F8FAFC" />
+                  <circle cx="5" cy="-3" r="12" fill={skyTheme.skyTop} />
+                </g>
+              )}
 
-              {/* Layer 1: Distant Cirrus Clouds */}
-              <g opacity="0.2">
+              {/* Stars only appear during twilight and night */}
+              {skyTheme.starsOpacity > 0.02 && (
+                <g opacity={skyTheme.starsOpacity}>
+                  {SKY_STARS.map((s, idx) => (
+                    <circle
+                      key={idx}
+                      cx={(s.x - cloudShiftFar * 0.25 + 680) % 680}
+                      cy={s.y}
+                      r={s.r}
+                      fill="#F8FAFC"
+                    />
+                  ))}
+                </g>
+              )}
+
+              {/* Clean Layered Clouds */}
+              <g opacity={skyTheme.cloudOpacity}>
                 {[0, 1].map((rep) => {
                   const offsetX = rep * 760 - cloudShiftFar;
                   return (
                     <g key={rep} transform={`translate(${offsetX}, ${altitudeDropPx * 0.25})`}>
-                      <ellipse cx="180" cy="174" rx="88" ry="20" fill="#94A3B8" />
-                      <ellipse cx="220" cy="164" rx="52" ry="16" fill="#CBD5E1" />
-                      <ellipse cx="520" cy="146" rx="94" ry="22" fill="#94A3B8" />
-                      <ellipse cx="556" cy="136" rx="56" ry="17" fill="#CBD5E1" />
+                      <ellipse cx="180" cy="166" rx="88" ry="18" fill={skyTheme.cloudColor} />
+                      <ellipse cx="218" cy="157" rx="54" ry="15" fill={skyTheme.cloudHighlight} />
+                      <ellipse cx="520" cy="138" rx="92" ry="20" fill={skyTheme.cloudColor} />
+                      <ellipse cx="554" cy="129" rx="56" ry="16" fill={skyTheme.cloudHighlight} />
                     </g>
                   );
                 })}
               </g>
 
-              {/* Layer 2: Mid Cumulus Storm Clouds with Emerald Rim Lighting */}
-              <g opacity="0.32">
+              <g opacity={skyTheme.cloudOpacity * 0.85}>
                 {[0, 1].map((rep) => {
                   const offsetX = rep * 760 - cloudShiftMid;
                   return (
-                    <g key={rep} transform={`translate(${offsetX}, ${altitudeDropPx * 0.55})`}>
-                      <ellipse cx="145" cy="236" rx="76" ry="19" fill="#475569" />
-                      <ellipse cx="165" cy="230" rx="52" ry="13" fill="#22C55E" fillOpacity="0.12" />
-                      <ellipse cx="475" cy="224" rx="84" ry="20" fill="#475569" />
-                      <ellipse cx="630" cy="238" rx="68" ry="18" fill="#334155" />
+                    <g key={rep} transform={`translate(${offsetX}, ${altitudeDropPx * 0.52})`}>
+                      <ellipse cx="145" cy="226" rx="74" ry="16" fill={skyTheme.cloudColor} />
+                      <ellipse cx="164" cy="220" rx="48" ry="12" fill={skyTheme.cloudHighlight} />
+                      <ellipse cx="475" cy="214" rx="82" ry="17" fill={skyTheme.cloudColor} />
+                      <ellipse cx="628" cy="228" rx="64" ry="15" fill={skyTheme.cloudColor} />
                     </g>
                   );
                 })}
               </g>
 
-              {/* Wind-Tunnel Speed Streaks during active high-velocity flight */}
+              {/* Wind-Tunnel Speed Streaks */}
               {isRunning && !reducedMotion && progressRatio > 0.14 && (
                 <g opacity={Math.min(0.45, (progressRatio - 0.14) * 0.65)}>
                   {SPEED_STREAKS.map((st, idx) => {
-                    const sx = (st.x - ((animTimeMs * (0.42 + progressRatio * 0.5)) % 760) + 760) % 760 - 40;
-                    const sy = st.y + ((idx % 2) * 14);
+                    const sx =
+                      (st.x - ((animTimeMs * (0.42 + progressRatio * 0.5)) % 760) + 760) % 760 - 40;
+                    const sy = st.y + (idx % 2) * 14;
                     return (
                       <line
                         key={idx}
@@ -801,8 +1058,8 @@ export function CrashGame({
                         y1={sy}
                         x2={sx + st.len}
                         y2={sy + 14}
-                        stroke="#86EFAC"
-                        strokeOpacity="0.38"
+                        stroke={skyTheme.isLightSky ? '#FFFFFF' : '#86EFAC'}
+                        strokeOpacity="0.45"
                         strokeWidth="1.2"
                         strokeLinecap="round"
                       />
@@ -811,128 +1068,156 @@ export function CrashGame({
                 </g>
               )}
 
-              {/* Distant Nairobi night skyline + warm amber lights + parallax altitude drop */}
+              {/* Clean Distant Rolling Ridgeline Horizon */}
               <g transform={`translate(0, ${altitudeDropPx * 0.45})`}>
                 <path
-                  d="M 68 286 L 68 268 L 122 264 L 155 256 L 195 268 L 240 258 L 285 266 L 340 260 L 390 268 L 450 255 L 510 264 L 570 258 L 620 266 L 642 262 L 642 286 Z"
-                  fill="#07130C"
-                  fillOpacity="0.82"
+                  d="M 0 278 L 0 264 Q 95 250 190 262 T 395 256 T 590 261 L 680 256 L 680 278 Z"
+                  fill={skyTheme.ridgeColor}
+                  fillOpacity="0.58"
                 />
-                <g opacity="0.65">
-                  {HORIZON_LIGHTS.map((lx, idx) => (
-                    <circle
-                      key={lx}
-                      cx={lx}
-                      cy={275 + (idx % 3) * 3}
-                      r={idx % 2 === 0 ? 1.3 : 0.9}
-                      fill="#FDE047"
-                      fillOpacity={0.35 + 0.55 * Math.abs(Math.sin(animTimeMs * 0.002 + idx))}
-                    />
-                  ))}
-                </g>
               </g>
 
-              {/* Left Y-axis Multiplier Labels (1.0x, 2.0x, 5.0x, 10.0x) */}
+              {/* Logarithmically aligned Y-axis Multiplier Grid */}
               {[
-                { y: 264, label: '1.0x' },
-                { y: 214, label: '2.0x' },
-                { y: 164, label: '5.0x' },
-                { y: 114, label: '10.0x' },
-              ].map((line) => (
-                <g key={line.label}>
+                { mult: 1.0, label: '1.0×' },
+                { mult: 2.0, label: '2.0×' },
+                { mult: 5.0, label: '5.0×' },
+                { mult: 10.0, label: '10.0×' },
+              ].map((tick) => {
+                const ty = yForMultiplier(tick.mult);
+                return (
+                  <g key={tick.label}>
+                    <line
+                      x1={CHART_ORIGIN_X}
+                      y1={ty}
+                      x2="642"
+                      y2={ty}
+                      stroke={skyTheme.isLightSky && !isCrashed ? '#0F172A' : '#ECFDF5'}
+                      strokeOpacity={skyTheme.isLightSky && !isCrashed ? '0.13' : '0.09'}
+                      strokeWidth="1"
+                      strokeDasharray="4 4"
+                    />
+                    <line
+                      x1={CHART_ORIGIN_X - 5}
+                      y1={ty}
+                      x2={CHART_ORIGIN_X + 5}
+                      y2={ty}
+                      stroke={skyTheme.isLightSky && !isCrashed ? '#0F172A' : '#F8FAFC'}
+                      strokeOpacity="0.72"
+                      strokeWidth="1.4"
+                    />
+                    <text
+                      x={CHART_ORIGIN_X - 11}
+                      y={ty + 4}
+                      fill={skyTheme.isLightSky && !isCrashed ? '#0F172A' : '#E2E8F0'}
+                      fontSize="11"
+                      fontWeight="700"
+                      textAnchor="end"
+                      fontFamily="var(--spinx-font-mono)"
+                    >
+                      {tick.label}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Auto Cash-Out Target Altitude Line */}
+              {autoLineY !== null && validAutoTarget !== null && (
+                <g>
                   <line
-                    x1="68"
-                    y1={line.y}
-                    x2="636"
-                    y2={line.y}
-                    stroke="#ECFDF5"
-                    strokeOpacity="0.09"
-                    strokeWidth="1"
-                    strokeDasharray="4 4"
-                  />
-                  <line
-                    x1="63"
-                    y1={line.y}
-                    x2="73"
-                    y2={line.y}
-                    stroke="#F8FAFC"
-                    strokeOpacity="0.75"
+                    x1={CHART_ORIGIN_X}
+                    y1={autoLineY}
+                    x2="642"
+                    y2={autoLineY}
+                    stroke="#D97706"
+                    strokeOpacity="0.82"
                     strokeWidth="1.5"
+                    strokeDasharray="6 4"
+                  />
+                  <rect
+                    x="556"
+                    y={autoLineY - 10}
+                    width="84"
+                    height="18"
+                    rx="4"
+                    fill="#111827"
+                    fillOpacity="0.9"
+                    stroke="#FBBF24"
+                    strokeOpacity="0.75"
+                    strokeWidth="0.9"
                   />
                   <text
-                    x="57"
-                    y={line.y + 4}
-                    fill="#F8FAFC"
-                    fontSize="11.5"
+                    x="598"
+                    y={autoLineY + 2.5}
+                    fill="#FDE047"
+                    fontSize="9.5"
                     fontWeight="700"
-                    textAnchor="end"
+                    textAnchor="middle"
                     fontFamily="var(--spinx-font-mono)"
                   >
-                    {line.label}
+                    AUTO {validAutoTarget.toFixed(2)}×
                   </text>
                 </g>
-              ))}
+              )}
 
-              {/* Crisp white L-axis + glowing golden runway horizon */}
+              {/* Left Y-axis + Clean Runway Horizon */}
               <line
-                x1="68"
-                y1="104"
-                x2="68"
-                y2="286"
-                stroke="#F8FAFC"
-                strokeOpacity="0.82"
-                strokeWidth="1.8"
+                x1={CHART_ORIGIN_X}
+                y1="96"
+                x2={CHART_ORIGIN_X}
+                y2={CHART_BASE_Y}
+                stroke={skyTheme.isLightSky && !isCrashed ? '#0F172A' : '#F8FAFC'}
+                strokeOpacity={skyTheme.isLightSky && !isCrashed ? '0.62' : '0.8'}
+                strokeWidth="1.6"
               />
               <line
-                x1="68"
-                y1="286"
+                x1={CHART_ORIGIN_X}
+                y1={CHART_BASE_Y}
                 x2="646"
-                y2="286"
+                y2={CHART_BASE_Y}
                 stroke="url(#ndegeHorizonGold)"
-                strokeWidth="2.6"
+                strokeWidth="2.4"
               />
 
-              {/* Runway approach strobe markers racing under takeoff */}
-              <g opacity={activeRound && climbProgress > 0.3 ? 0.25 : 0.85}>
+              {/* Subtle Runway Centerline Markers */}
+              <g opacity={activeRound && climbProgress > 0.3 ? 0.16 : skyTheme.strobeOpacity}>
                 {Array.from({ length: 13 }, (_, idx) => {
                   const rx = 86 + idx * 44 - runwayScrollX;
                   if (rx < 70 || rx > 640) return null;
-                  const pulse =
-                    (Math.floor(animTimeMs / 120) % 13) === idx ? 1 : 0.35;
                   return (
                     <rect
                       key={idx}
                       x={rx}
-                      y={284.5}
+                      y={CHART_BASE_Y - 1.5}
                       width="14"
                       height="3"
                       rx="1.5"
-                      fill="#FEF08A"
-                      fillOpacity={pulse}
+                      fill={skyTheme.isLightSky ? '#F8FAFC' : '#FEF08A'}
+                      fillOpacity="0.7"
                     />
                   );
                 })}
               </g>
 
-              {/* Reflective dark floor under golden horizon */}
+              {/* Clean Runway Asphalt Floor */}
               <rect
                 x="0"
-                y="287"
+                y={CHART_BASE_Y + 1}
                 width="680"
-                height="63"
-                fill="#030A06"
-                fillOpacity="0.88"
+                height="48"
+                fill={skyTheme.runwayColor}
+                fillOpacity="0.96"
               />
               <ellipse
                 cx="340"
-                cy="318"
+                cy="302"
                 rx="185"
-                ry="24"
+                ry="16"
                 fill={isCrashed ? '#DC2626' : '#22C55E'}
-                fillOpacity="0.16"
+                fillOpacity={skyTheme.isLightSky ? '0.1' : '0.16'}
               />
 
-              {/* Active emerald flight beam + soft area fill */}
+              {/* Active flight curve + area fill */}
               {activeRound ? (
                 <>
                   <path d={areaPath} fill="url(#ndegeAreaGrad)" />
@@ -940,7 +1225,7 @@ export function CrashGame({
                     d={curvePath}
                     fill="none"
                     stroke={isCrashed ? '#F87171' : '#22C55E'}
-                    strokeOpacity="0.42"
+                    strokeOpacity="0.4"
                     strokeWidth="9"
                     strokeLinecap="round"
                   />
@@ -956,21 +1241,21 @@ export function CrashGame({
               ) : (
                 <>
                   <path
-                    d="M 68 286 Q 138 258 194 234"
+                    d={`M ${CHART_ORIGIN_X} ${CHART_BASE_Y} Q 142 252 202 226`}
                     fill="none"
                     stroke="#22C55E"
-                    strokeOpacity="0.38"
+                    strokeOpacity="0.36"
                     strokeWidth="8"
                     strokeLinecap="round"
                   />
                   <path
-                    d="M 68 286 Q 138 258 194 234"
+                    d={`M ${CHART_ORIGIN_X} ${CHART_BASE_Y} Q 142 252 202 226`}
                     fill="none"
                     stroke="url(#ndegeCurveGrad)"
                     strokeWidth="3.5"
                     strokeLinecap="round"
                   />
-                  <circle cx="194" cy="234" r="11" fill="url(#ndegeTipGlow)" />
+                  <circle cx="202" cy="226" r="11" fill="url(#ndegeTipGlow)" />
                 </>
               )}
 
@@ -992,7 +1277,7 @@ export function CrashGame({
                 </g>
               )}
 
-              {/* Crash Explosion Shockwave, Smoke & Debris Sparks */}
+              {/* Crash Shockwave & Sparks */}
               {isCrashed && (
                 <g transform={`translate(${planeBaseX}, ${planeBaseY})`}>
                   <circle
@@ -1031,11 +1316,8 @@ export function CrashGame({
                 </g>
               )}
 
-              {/* Detailed single-engine aircraft with animated propeller and retracting gear */}
-              <g
-                transform={`translate(${planeX}, ${planeY}) rotate(${climbPitchDeg}) scale(1.5)`}
-              >
-                {/* Billowing persistent contrail / runway wheel dust */}
+              {/* Detailed single-engine aircraft */}
+              <g transform={`translate(${planeX}, ${planeY}) rotate(${climbPitchDeg}) scale(1.45)`}>
                 {contrailPuffs.map((puff, idx) => (
                   <circle
                     key={idx}
@@ -1047,7 +1329,6 @@ export function CrashGame({
                   />
                 ))}
 
-                {/* Wingtip vortex */}
                 {isRunning && !reducedMotion && progressRatio > 0.1 && (
                   <path
                     d={`M -18 31 Q -56 ${34 + Math.sin(animTimeMs * 0.02) * 3} -92 40`}
@@ -1059,7 +1340,6 @@ export function CrashGame({
                   />
                 )}
 
-                {/* Landing light */}
                 {!isCrashed && gearExtension > 0.05 && (
                   <polygon
                     points="45,4 142,-12 142,23"
@@ -1068,7 +1348,6 @@ export function CrashGame({
                   />
                 )}
 
-                {/* Tricycle landing gear retracts after liftoff */}
                 {gearExtension > 0.04 && (
                   <g opacity={Math.min(1, gearExtension * 1.4)}>
                     <line
@@ -1108,7 +1387,6 @@ export function CrashGame({
                   </g>
                 )}
 
-                {/* Cast shadow and far wing */}
                 <path
                   d="M -38 8 C -15 12 20 12 44 6 L 48 10 C 20 19 -17 18 -38 12 Z"
                   fill="#020617"
@@ -1129,7 +1407,6 @@ export function CrashGame({
                   strokeWidth="1"
                 />
 
-                {/* Tailplane, vertical stabilizer and anti-collision beacon */}
                 <path
                   d="M -30 0 L -49 -13 L -40 -15 L -19 -3 Z"
                   fill="#991B1B"
@@ -1150,7 +1427,6 @@ export function CrashGame({
                   fillOpacity={Math.sin(animTimeMs * 0.015) > 0.3 ? 0.98 : 0.25}
                 />
 
-                {/* Low-wing red airframe */}
                 <path
                   d="M -43 4 C -38 -3 -19 -8 8 -8 L 31 -6 Q 41 -4 49 1 L 53 4 L 44 7 Q 24 11 -3 10 L -31 8 Q -40 7 -43 4 Z"
                   fill={isCrashed ? '#7F1D1D' : 'url(#ndegeFuselage)'}
@@ -1185,14 +1461,19 @@ export function CrashGame({
                   strokeLinecap="round"
                 />
 
-                {/* Canopy glazing and cockpit reflections */}
                 <path
                   d="M 2 -7 Q 8 -17 21 -14 Q 30 -12 35 -5 L 7 -4 Z"
                   fill="url(#ndegeCockpit)"
                   stroke="#082F49"
                   strokeWidth="1.2"
                 />
-                <path d="M 10 -11 Q 20 -15 28 -9" fill="none" stroke="#E0F2FE" strokeOpacity="0.72" strokeWidth="1.2" />
+                <path
+                  d="M 10 -11 Q 20 -15 28 -9"
+                  fill="none"
+                  stroke="#E0F2FE"
+                  strokeOpacity="0.72"
+                  strokeWidth="1.2"
+                />
                 <circle cx="17" cy="-8.5" r="2.8" fill="#0F172A" fillOpacity="0.72" />
                 <path
                   d="M 5 -9 L 15 -12"
@@ -1202,7 +1483,6 @@ export function CrashGame({
                   strokeOpacity="0.9"
                 />
 
-                {/* Near wing, flap and aileron panel lines */}
                 <path
                   d={`M -10 3 L -42 ${31 * wingRollScale} L -24 ${36 * wingRollScale} L 20 8 Z`}
                   fill="url(#ndegeWingRed)"
@@ -1218,7 +1498,6 @@ export function CrashGame({
                 />
                 <path d="M -39 31 L -25 34" stroke="#7F1D1D" strokeWidth="1.2" />
 
-                {/* Red/green navigation lights */}
                 <circle
                   cx="-2"
                   cy={-39 * wingRollScale}
@@ -1234,7 +1513,6 @@ export function CrashGame({
                   fillOpacity={0.45 + 0.55 * Math.abs(Math.sin(animTimeMs * 0.014))}
                 />
 
-                {/* Chrome spinner and two-blade propeller */}
                 <path
                   d="M 48 0 L 58 3 L 48 6 Z"
                   fill="#E2E8F0"
@@ -1242,190 +1520,163 @@ export function CrashGame({
                   strokeWidth="1"
                 />
                 <g transform={`translate(57, 3) rotate(${propellerRotationDeg})`}>
-                  <ellipse cx="0" cy="0" rx="2.2" ry="17" fill="#E2E8F0" fillOpacity={isRunning ? 0.35 : 0.12} />
-                  <path d="M -1 -15 Q 2 -18 4 -14 L 2 -3 L -1 -3 Z" fill="#CBD5E1" stroke="#475569" strokeWidth="0.6" />
-                  <path d="M 1 15 Q -2 18 -4 14 L -2 3 L 1 3 Z" fill="#CBD5E1" stroke="#475569" strokeWidth="0.6" />
+                  <ellipse
+                    cx="0"
+                    cy="0"
+                    rx="2.2"
+                    ry="17"
+                    fill="#E2E8F0"
+                    fillOpacity={isRunning ? 0.35 : 0.12}
+                  />
+                  <path
+                    d="M -1 -15 Q 2 -18 4 -14 L 2 -3 L -1 -3 Z"
+                    fill="#CBD5E1"
+                    stroke="#475569"
+                    strokeWidth="0.6"
+                  />
+                  <path
+                    d="M 1 15 Q -2 18 -4 14 L -2 3 L 1 3 Z"
+                    fill="#CBD5E1"
+                    stroke="#475569"
+                    strokeWidth="0.6"
+                  />
                   <circle cx="0" cy="0" r="3" fill="#F8FAFC" stroke="#334155" strokeWidth="0.8" />
                 </g>
               </g>
 
-              {/* Layer 3: Fast Foreground Atmospheric Cloud Wisps during climb */}
+              {/* Layer 3: Fast Foreground Atmospheric Cloud Wisps */}
               {isRunning && !reducedMotion && progressRatio > 0.2 && (
-                <g opacity={Math.min(0.26, (progressRatio - 0.2) * 0.35)}>
+                <g opacity={Math.min(0.24, (progressRatio - 0.2) * 0.32)}>
                   {[0, 1].map((rep) => {
                     const offsetX = rep * 760 - cloudShiftNear;
                     return (
                       <g key={rep} transform={`translate(${offsetX}, 0)`}>
-                        <ellipse cx="190" cy="195" rx="68" ry="11" fill="#E2E8F0" />
-                        <ellipse cx="520" cy="130" rx="74" ry="12" fill="#E2E8F0" />
+                        <ellipse cx="190" cy="185" rx="68" ry="11" fill="#E2E8F0" />
+                        <ellipse cx="520" cy="122" rx="74" ry="12" fill="#E2E8F0" />
                       </g>
                     );
                   })}
                 </g>
               )}
             </g>
-
-            {/* Foreground Gold Coin Stacks framing bottom-left & bottom-right corners */}
-            <g opacity="0.96">
-              <GoldCoin cx={24} cy={340} rx={19} ry={6} />
-              <GoldCoin cx={24} cy={334} rx={19} ry={6} />
-              <GoldCoin cx={24} cy={328} rx={19} ry={6} />
-              <GoldCoin cx={24} cy={322} rx={19} ry={6} />
-              <GoldCoin cx={24} cy={316} rx={19} ry={6} />
-              <GoldCoin cx={62} cy={342} rx={17} ry={5.5} />
-              <GoldCoin cx={62} cy={336} rx={17} ry={5.5} />
-              <GoldCoin cx={94} cy={344} rx={15} ry={5} tilt={-8} />
-
-              <GoldCoin cx={654} cy={340} rx={20} ry={6} />
-              <GoldCoin cx={654} cy={334} rx={20} ry={6} />
-              <GoldCoin cx={654} cy={328} rx={20} ry={6} />
-              <GoldCoin cx={654} cy={322} rx={20} ry={6} />
-              <GoldCoin cx={654} cy={316} rx={20} ry={6} />
-              <GoldCoin cx={654} cy={310} rx={20} ry={6} />
-              <GoldCoin cx={612} cy={342} rx={18} ry={5.5} />
-              <GoldCoin cx={612} cy={336} rx={18} ry={5.5} />
-              <GoldCoin cx={612} cy={330} rx={18} ry={5.5} />
-              <GoldCoin cx={574} cy={344} rx={15} ry={5} tilt={10} />
-            </g>
           </svg>
-
-          {/* Center Skewed Multiplier Plate + Bottom Potential Return Bar */}
-          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center pt-8 pb-2 px-4">
-            <div className="relative flex flex-col items-center">
-              {/* Skewed Top Status Tab */}
-              <div
-                style={{ transform: 'skewX(-16deg)' }}
-                className={`relative z-10 -mb-2.5 border px-5 py-1 shadow-md ${
-                  isCrashed
-                    ? 'border-[#FCA5A5]/60 bg-[#2C0B10]/95 text-[#FCA5A5]'
-                    : 'border-white/35 bg-[#0A1910]/95 text-[#F8FAFC]'
-                }`}
-              >
-                <span
-                  style={{ transform: 'skewX(16deg)' }}
-                  className="block font-display text-[10px] sm:text-xs font-extrabold italic tracking-[0.14em] uppercase"
-                >
-                  {statusLabel}
-                </span>
-              </div>
-
-              {/* Skewed Main Multiplier HUD Box */}
-              <div
-                style={{ transform: 'skewX(-12deg)' }}
-                className={`border px-8 py-3 sm:px-11 sm:py-4 shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-[2px] ${
-                  isCrashed
-                    ? 'border-[#F87171]/45 bg-[#1D0A0F]/82'
-                    : 'border-[#22C55E]/40 bg-[#051B0E]/82'
-                }`}
-              >
-                <span
-                  style={{ transform: 'skewX(12deg)' }}
-                  className={`block font-mono-tabular text-4xl font-black tracking-tight sm:text-6xl ${
-                    isCrashed
-                      ? 'text-[#F87171] drop-shadow-[0_0_18px_rgba(248,113,113,0.6)]'
-                      : isRunning || isCashedOut
-                        ? 'text-[#39FF6A] drop-shadow-[0_0_22px_rgba(34,197,94,0.75)]'
-                        : 'text-[#39FF6A] drop-shadow-[0_0_16px_rgba(34,197,94,0.55)]'
-                  }`}
-                >
-                  {displayMultiplier.toFixed(2)}x
-                </span>
-              </div>
-            </div>
-
-            {/* Bottom Chamfered Potential Return Bar */}
-            <div
-              style={{ transform: 'skewX(-14deg)' }}
-              className="mt-7 sm:mt-10 border border-[#F59E0B]/60 bg-[#09120D]/92 px-5 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
-            >
-              <div
-                style={{ transform: 'skewX(14deg)' }}
-                className="flex items-center gap-2 text-xs sm:text-sm font-bold italic"
-              >
-                <span className="text-[#E2E8F0]">Potential Return:</span>
-                <span className="font-mono-tabular not-italic font-extrabold text-[#FDE047]">
-                  {hudAmount.toLocaleString()} Ksh
-                </span>
-              </div>
-            </div>
-          </div>
         </div>
+      </div>
 
-        {/* Derived Live Cockpit Flight Readouts */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] px-3.5 py-2 text-xs text-[#374151]">
-          <div className="flex flex-wrap items-center gap-4">
+      {/* Left Bottom (Desktop) / Below Slip (Mobile): Cockpit Telemetry & Target Progress */}
+      <div className="order-3 lg:order-none lg:col-span-7 lg:col-start-1 lg:row-start-2 rounded-xl border border-[#D6DEE8] bg-white p-3.5 sm:p-5 shadow-xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-[#374151]">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             <span className="inline-flex items-center gap-1.5 font-mono-tabular">
               <Gauge className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
               <span>
-                Airspeed: <strong className="text-[#111827]">{airspeedKts} kts</strong>
+                Airspeed <strong className="text-[#111827]">{airspeedKts} kts</strong>
               </span>
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-tabular">
               <TrendingUp className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
               <span>
-                Altitude: <strong className="text-[#111827]">{altitudeFt.toLocaleString()} ft</strong>
+                Altitude <strong className="text-[#111827]">{altitudeFt.toLocaleString()} ft</strong>
               </span>
             </span>
             <span className="inline-flex items-center gap-1.5 font-mono-tabular">
               <Compass className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
               <span>
-                Pitch: <strong className="text-[#111827]">{pitchDisplay}°</strong>
+                Pitch <strong className="text-[#111827]">{pitchDisplay}°</strong>
               </span>
             </span>
           </div>
-          <span className="hidden sm:inline text-[11px] text-[#6B7280]">
-            Press Space for quick Takeoff / Cash Out
-          </span>
+
+          <div className="flex items-center gap-2 font-mono-tabular text-[11px] text-[#4B5563]">
+            <Target className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
+            <span>
+              {validAutoTarget
+                ? `Goal ${validAutoTarget.toFixed(2)}× (${Math.round(targetProgressPct)}%)`
+                : `Climb ${Math.round(targetProgressPct)}%`}
+            </span>
+          </div>
         </div>
 
-        {/* Live Milestone Progress Strip */}
-        <div className="mt-2.5 grid grid-cols-4 gap-2">
+        {/* Target / Milestone Bar + Projected Return Tiers */}
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E7EE]">
+          <div
+            className={`h-full transition-all duration-150 ${
+              isCrashed ? 'bg-[#DC2626]' : isCashedOut ? 'bg-[#159E0D]' : 'bg-[#22C55E]'
+            }`}
+            style={{ width: `${targetProgressPct}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-4 gap-2">
           {MILESTONES.map((m) => {
             const reached = activeRound && !isCrashed && displayMultiplier >= m;
+            const tierPayout = calculateCrashReturn(effectiveStake, m);
             return (
               <div
                 key={m}
-                className={`rounded-lg border py-1.5 text-center font-mono-tabular text-xs font-bold transition-colors ${
+                className={`rounded-lg border px-2 py-2 text-center transition-colors ${
                   reached
                     ? 'border-[#159E0D] bg-[#F0FDF4] text-[#159E0D]'
-                    : 'border-[#E2E7EE] bg-[#F8FAFC] text-[#6B7280]'
+                    : 'border-[#E2E7EE] bg-[#F8FAFC] text-[#4B5563]'
                 }`}
               >
-                {m.toFixed(m % 1 === 0 ? 0 : 1)}×
+                <div className="font-mono-tabular text-xs font-bold">
+                  {m.toFixed(m % 1 === 0 ? 0 : 1)}×
+                </div>
+                <div className="mt-0.5 font-mono-tabular text-[11px] text-[#6B7280]">
+                  {tierPayout.toLocaleString()} Ksh
+                </div>
               </div>
             );
           })}
         </div>
       </div>
 
-      {/* Right: Ndege Mtaani Flight Slip */}
-      <div className="lg:col-span-5 overflow-hidden rounded-xl border border-[#E2E7EE] bg-white shadow-xs">
-        <div className="flex items-center justify-between bg-[#159E0D] px-5 py-3 text-white">
-          <h3 className="font-display text-base font-bold">
-            Ndege Mtaani Slip
-          </h3>
-          <span className="text-xs font-semibold text-white/90">
-            Ksh
+      {/* Right (Desktop) / Immediately Under Flight Screen (Mobile): Ndege Mtaani Slip */}
+      <div className="order-2 lg:order-none lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-[76px] overflow-hidden rounded-xl border border-[#D6DEE8] bg-white shadow-xs">
+        <div className="flex items-center justify-between bg-[#159E0D] px-4 py-2.5 sm:px-5 sm:py-3.5 text-white">
+          <h3 className="font-display text-sm sm:text-base font-bold">Ndege Mtaani Slip</h3>
+          <span className="font-mono-tabular text-[11px] sm:text-xs font-semibold text-white/90">
+            Space · Takeoff / Cash Out
           </span>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5">
-          <p className="text-xs leading-relaxed text-[#4B5563]">
-            Play from {MIN_DEMO_STAKE} Ksh and cash out before takeoff ends. Auto
-            cash-out settles on the server if reached before the crash point.
-          </p>
+        <div className="p-3.5 sm:p-5 flex flex-col gap-3.5 sm:gap-4">
+          {/* Unboxed Session Summary Strip */}
+          <div className="order-4 lg:order-1 flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF0F4] pb-3 text-xs text-[#4B5563]">
+            <span>
+              Flights <strong className="font-mono-tabular text-[#111827]">{sessionStats.count}</strong>
+            </span>
+            <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+            <span>
+              Best Cash-Out{' '}
+              <strong className="font-mono-tabular text-[#159E0D]">{sessionStats.bestMult}</strong>
+            </span>
+            <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+            <span>
+              Last Flight{' '}
+              <strong className="font-mono-tabular text-[#111827]">{sessionStats.lastLabel}</strong>
+            </span>
+          </div>
 
-          <StakeSelector
-            stakeInput={stakeInput}
-            onStakeInputChange={(v) => {
-              setErrorMsg(null);
-              setStakeInput(v);
-            }}
-            balance={balance}
-            disabled={isRunning || pausedForBreak}
-          />
+          <div className="order-2 lg:order-2">
+            <StakeSelector
+              stakeInput={stakeInput}
+              onStakeInputChange={(v) => {
+                setErrorMsg(null);
+                setStakeInput(v);
+                const n = Number(v);
+                if (Number.isInteger(n) && n >= MIN_DEMO_STAKE && onExternalStakeChange) {
+                  onExternalStakeChange(n);
+                }
+              }}
+              balance={balance}
+              disabled={isRunning || pausedForBreak}
+            />
+          </div>
 
-          <div className="rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-3.5 space-y-2.5">
+          {/* Auto Cash-Out Controls */}
+          <div className="order-3 lg:order-3 rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-3 space-y-2">
             <div className="flex items-center justify-between gap-3">
               <label
                 htmlFor="auto-cashout-toggle"
@@ -1439,13 +1690,17 @@ export function CrashGame({
                   onChange={(e) => setAutoEnabled(e.target.checked)}
                   className="h-4 w-4 rounded border-[#D1D8E2] bg-white accent-[#159E0D]"
                 />
-                <span>Auto Cash-Out Threshold</span>
+                <span>Auto Cash-Out Target</span>
               </label>
-              <span className="text-[11px] font-medium text-[#6B7280]">Min {MIN_AUTO_CASHOUT}×</span>
+              <span className="font-mono-tabular text-[11px] font-medium text-[#4B5563]">
+                {autoTargetPayout
+                  ? `Target: ${autoTargetPayout.toLocaleString()} Ksh`
+                  : `Min ${MIN_AUTO_CASHOUT}×`}
+              </span>
             </div>
 
             {autoEnabled && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <input
                   type="number"
                   aria-label="Auto cash-out multiplier"
@@ -1466,7 +1721,7 @@ export function CrashGame({
                     type="button"
                     disabled={isRunning}
                     onClick={() => setAutoInput(val)}
-                    className={`rounded-lg border px-2.5 py-2 font-mono-tabular text-xs font-bold min-h-[42px] whitespace-nowrap ${
+                    className={`rounded-lg border px-2 sm:px-2.5 py-2 font-mono-tabular text-xs font-bold min-h-[42px] whitespace-nowrap shrink-0 transition-colors ${
                       autoInput === val
                         ? 'border-[#159E0D] bg-[#159E0D] text-white'
                         : 'border-[#E2E7EE] bg-white text-[#4B5563] hover:text-[#111827]'
@@ -1479,61 +1734,80 @@ export function CrashGame({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => void handleStartRound()}
-              disabled={isRunning || pausedForBreak || balance < MIN_DEMO_STAKE}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#159E0D] px-4 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#12850B] disabled:cursor-not-allowed disabled:opacity-45 min-h-[48px]"
-            >
-              {isRunning ? (
-                <Plane className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Play className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>
-                {pausedForBreak
-                  ? 'Paused'
-                  : isRunning
-                    ? 'In Flight'
-                    : 'Take Off'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleCashOut()}
-              disabled={!isRunning || isCashingOut}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#F59E0B] px-4 py-3 text-sm font-bold text-[#111827] shadow-sm transition-colors hover:bg-[#D97706] hover:text-white disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF] disabled:shadow-none min-h-[48px]"
-            >
-              <HandCoins className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {isRunning
-                  ? `Cash Out · ${liveReturn.toLocaleString()} Ksh`
-                  : 'Cash Out'}
-              </span>
-            </button>
+          {/* Single Dominant Focal Action — First inside slip on mobile! */}
+          <div className="order-1 lg:order-4">
+            {isRunning ? (
+              <button
+                type="button"
+                onClick={() => void handleCashOut()}
+                disabled={isCashingOut}
+                className="spinx-cta-gold flex w-full items-center justify-between gap-2.5 rounded-xl px-5 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-60 min-h-[56px] whitespace-nowrap"
+              >
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  <HandCoins className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span className="font-mono-tabular truncate">
+                    {isCashingOut
+                      ? 'Settling Cash Out...'
+                      : `Cash Out · ${liveReturn.toLocaleString()} Ksh`}
+                  </span>
+                </span>
+                {!isCashingOut && (
+                  <span className="font-mono-tabular text-sm font-black tracking-tight shrink-0">
+                    {displayMultiplier.toFixed(2)}×
+                  </span>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleStartRound()}
+                disabled={pausedForBreak || balance < MIN_DEMO_STAKE}
+                className="spinx-cta-primary flex w-full items-center justify-between gap-2.5 rounded-xl px-5 py-3.5 text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 min-h-[56px] whitespace-nowrap"
+              >
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  {pausedForBreak ? (
+                    <Plane className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Play className="h-5 w-5 fill-current shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    {pausedForBreak
+                      ? 'Paused for Break'
+                      : `Take Off · ${safePreviewStake.toLocaleString()} Ksh`}
+                  </span>
+                </span>
+                {!pausedForBreak && (
+                  <span className="font-mono-tabular text-xs font-extrabold text-[#DCFCE7] shrink-0">
+                    2× = {(safePreviewStake * 2).toLocaleString()}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
-          <ResultMessage
-            outcome={lastResult?.outcome ?? null}
-            headline={
-              isRunning
-                ? 'Flight active'
-                : lastResult?.headline ?? 'Ready for takeoff'
-            }
-            detail={
-              isRunning
-                ? 'Press Cash Out before the plane flies away.'
-                : lastResult?.detail ??
-                  'Server locks crash point before takeoff and settles atomically.'
-            }
-            netChange={lastResult?.netChange}
-            error={errorMsg}
-          />
+          <div className="order-5">
+            <ResultMessage
+              outcome={lastResult?.outcome ?? null}
+              headline={
+                isRunning
+                  ? 'Flight active'
+                  : lastResult?.headline ?? 'Ready for takeoff'
+              }
+              detail={
+                isRunning
+                  ? validAutoTarget
+                    ? `Cash out anytime or wait for auto target at ${validAutoTarget.toFixed(2)}×.`
+                    : 'Press Cash Out or Spacebar before the plane flies away.'
+                  : lastResult?.detail ??
+                    'Server locks crash point before takeoff and settles atomically.'
+              }
+              netChange={lastResult?.netChange}
+              error={errorMsg}
+            />
+          </div>
 
-          <div className="border-t border-[#EDF0F4] pt-4 text-xs text-[#6B7280] flex items-center justify-between gap-4">
-            <span>Server-authoritative Ksh · Simulation only</span>
+          <div className="order-6 border-t border-[#EDF0F4] pt-3.5 text-xs text-[#6B7280] flex items-center justify-between gap-4">
+            <span>Server-authoritative Ksh · Instant settlement</span>
             <button
               type="button"
               onClick={() => onNavigate('rules')}

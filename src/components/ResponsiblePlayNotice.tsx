@@ -13,21 +13,21 @@ export function ResponsiblePlayNotice({
   return (
     <aside
       aria-label="Virtual-credit demonstration notice"
-      className="rounded-xl border border-[#D6DEE8] bg-white px-4 py-2.5 text-xs sm:text-sm text-[#374151] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+      className="rounded-lg border border-[#D6DEE8] bg-white/90 px-3.5 py-2 text-xs text-[#374151] shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-2.5">
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start sm:items-center gap-2">
           <ShieldAlert
-            className="mt-0.5 h-4 w-4 text-[#159E0D] shrink-0"
+            className="mt-0.5 sm:mt-0 h-3.5 w-3.5 text-[#159E0D] shrink-0"
             aria-hidden="true"
           />
-          <p className="leading-relaxed">
+          <p className="leading-snug">
             <strong className="font-semibold text-[#111827]">
-              Virtual Ksh only — simulated mode.
+              Virtual Ksh mode.
             </strong>{' '}
             {compact
-              ? 'Virtual Ksh has no cash value. No real-money wagering, live M-Pesa transfers, or cash payouts.'
-              : 'All outcomes are settled server-side using virtual Ksh with no cash value. Take regular breaks and reset your wallet balance anytime.'}
+              ? 'Simulated credits only — no cash value or live payouts.'
+              : 'All outcomes settle server-side using virtual Ksh with no cash value. Take regular breaks and reset anytime.'}
           </p>
         </div>
         {onNavigate && (
@@ -36,7 +36,7 @@ export function ResponsiblePlayNotice({
             onClick={() => onNavigate('responsible')}
             className="text-left text-xs font-semibold text-[#159E0D] underline-offset-4 hover:underline whitespace-nowrap shrink-0 sm:text-right"
           >
-            Session Controls & Safety
+            Session Controls &amp; Safety
           </button>
         )}
       </div>

@@ -1,74 +1,72 @@
-from decimal import Decimal, ROUND_HALF_UP
-from uuid import UUID, uuid4
-from typing import Optional, List, Dict, Any
+from decimal import Decimal
+from typing import Any, Dict, Optional
+from uuid import UUID
 from datetime import datetime
-from contextlib import asynccontextmanager
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
 
+from app.core.exceptions import (
+    InvalidTransactionError,
+    PlayerNotFoundError,
+    WalletNotFoundError,
+)
+from app.core.timezone import utc_now
 from app.db.models import (
-    Player,
-    PlayerWallet,
-    WalletLedger,
-    LedgerEntryType,
-    TransactionStatus,
-    JournalEntry,
-    JournalEntryLine,
-    AccountingAccount,
-    AccountType,
     DepositRequest,
-    WithdrawalRequest,
-    MpesaTransaction,
     GamingTransaction,
     GamingTransactionType,
-    TransactionStatus as TxnStatus,
+    JournalEntry,
+    LedgerEntryType,
+    Player,
+    PlayerWallet,
+    TransactionStatus,
+    WalletLedger,
+    WithdrawalRequest,
 )
 from app.db.repositories.wallet import (
     PlayerRepository,
     PlayerWalletRepository,
     WalletLedgerRepository,
-    JournalEntryRepository,
-    JournalEntryLineRepository,
-    AccountingAccountRepository,
 )
-from app.core.exceptions import (
-    InsufficientFundsError,
-    WalletNotFoundError,
-    PlayerNotFoundError,
-    InvalidTransactionError,
-    AccountingError,
-)
+from app.services.accounting import AccountingService, money
 
 
 class WalletService:
-    """Core wallet service with double-entry accounting and reservation system."""
+    """Atomic wallet balance, ledger, reservation, and double-entry integration service."""
 
     def __init__(self, db: AsyncSession):
         self.db = db
         self.players = PlayerRepository(db)
         self.wallets = PlayerWalletRepository(db)
         self.ledger = WalletLedgerRepository(db)
-        self.journal_entries = JournalEntryRepository(db)
-        self.journal_lines = JournalEntryLineRepository(db)
-        self.accounts = AccountingAccountRepository(db)
+        self.accounting = AccountingService(db)
 
-    # ==================== Player & Wallet Management ====================
+    async def _next_account_reference(self) -> str:
+        """Generate sequential unique PayBill account reference e.g. CAS000001."""
+        result = await self.db.execute(
+            select(Player.account_reference)
+            .where(Player.account_reference.like("CAS%"))
+            .order_by(Player.account_reference.desc())
+            .limit(1)
+        )
+        latest = result.scalar_one_or_none()
+        next_num = 1
+        if latest and latest[3:].isdigit():
+            next_num = int(latest[3:]) + 1
+        while True:
+            candidate = f"CAS{next_num:06d}"
+            exists = await self.players.get_by_account_reference(candidate)
+            if not exists:
+                return candidate
+            next_num += 1
 
     async def get_or_create_player(self, casino_user_id: str, data: Dict[str, Any]) -> Player:
-        """Get existing player or create new one with wallet."""
         player = await self.players.get_by_casino_user_id(casino_user_id)
         if player:
             return player
 
-        # Generate account reference: CAS + 6-digit sequential
-        last_player = await self.db.execute(
-            select(Player).order_by(Player.id.desc()).limit(1)
-        )
-        last = last_player.scalar_one_or_none()
-        seq = (last.id.int % 1000000) + 1 if last else 1
-        account_reference = f"CAS{seq:06d}"
-
+        account_reference = data.get("account_reference") or await self._next_account_reference()
         player = Player(
             casino_user_id=casino_user_id,
             username=data["username"],
@@ -80,13 +78,9 @@ class WalletService:
         )
         player = await self.players.create(player)
 
-        # Create wallet
         wallet = PlayerWallet(player_id=player.id)
         await self.wallets.create(wallet)
-
-        # Create initial journal entry for account opening
-        await self._create_opening_entry(player)
-
+        await self.accounting.get_system_accounts()
         return player
 
     async def get_wallet(self, player_id: UUID) -> PlayerWallet:
@@ -104,402 +98,413 @@ class WalletService:
             "total": wallet.total_balance,
         }
 
-    # ==================== Double-Entry Accounting ====================
+    # ==================== Deposit Accounting & Wallet Credit ====================
 
-    async def _get_or_create_system_accounts(self) -> Dict[str, AccountingAccount]:
-        """Get or create system accounts for double-entry accounting."""
-        account_codes = {
-            "MPESA_COLLECTION": ("1100", "M-Pesa Collection Account", AccountType.ASSET),
-            "MPESA_PAYOUT": ("1110", "M-Pesa Payout Account", AccountType.ASSET),
-            "COMPANY_BANK": ("1120", "Company Bank Account", AccountType.ASSET),
-            "CUSTOMER_WALLET": ("2100", "Customer Wallet Liability", AccountType.LIABILITY),
-            "RESERVED_WITHDRAWAL": ("2110", "Reserved Withdrawals", AccountType.LIABILITY),
-            "UNALLOCATED_PAYMENTS": ("2120", "Unallocated Payments", AccountType.LIABILITY),
-            "GROSS_GAMING_REVENUE": ("4100", "Gross Gaming Revenue", AccountType.REVENUE),
-            "OTHER_REVENUE": ("4200", "Other Revenue", AccountType.REVENUE),
-            "MPESA_FEES": ("5100", "M-Pesa Transaction Fees", AccountType.EXPENSE),
-            "PLATFORM_FEES": ("5200", "Platform Fees", AccountType.EXPENSE),
-            "GAME_PROVIDER_FEES": ("5300", "Game Provider Fees", AccountType.EXPENSE),
-            "OPERATING_EXPENSES": ("5400", "Operating Expenses", AccountType.EXPENSE),
-        }
-
-        accounts = {}
-        for key, (code, name, acc_type) in account_codes.items():
-            account = await self.accounts.get_by_code(code)
-            if not account:
-                account = AccountingAccount(
-                    code=code,
-                    name=name,
-                    account_type=acc_type,
-                    is_system_account=True,
-                    currency="KES",
-                )
-                account = await self.accounts.create(account)
-            accounts[key] = account
-        return accounts
-
-    async def _create_journal_entry(
-        self,
-        reference: str,
-        description: str,
-        lines: List[Dict[str, Any]],
-        source_type: Optional[str] = None,
-        source_id: Optional[UUID] = None,
-        transaction_date: Optional[datetime] = None,
-    ) -> JournalEntry:
-        """Create a double-entry journal entry with validation."""
-        # Validate double-entry: sum of debits must equal sum of credits
-        total_debit = sum(Decimal(str(line.get("debit", 0))) for line in lines)
-        total_credit = sum(Decimal(str(line.get("credit", 0))) for line in lines)
-
-        if total_debit != total_credit:
-            raise AccountingError(
-                f"Journal entry unbalanced: debits={total_debit}, credits={total_credit}"
-            )
-
-        if total_debit == 0 and total_credit == 0:
-            raise AccountingError("Journal entry must have at least one debit or credit")
-
-        je = JournalEntry(
-            reference=reference,
-            description=description,
-            transaction_date=transaction_date or datetime.utcnow(),
-            source_type=source_type,
-            source_id=source_id,
-        )
-        je = await self.journal_entries.create(je)
-
-        for line in lines:
-            jel = JournalEntryLine(
-                journal_entry_id=je.id,
-                account_id=line["account_id"],
-                debit_amount=Decimal(str(line.get("debit", 0))),
-                credit_amount=Decimal(str(line.get("credit", 0))),
-                description=line.get("description"),
-                player_id=line.get("player_id"),
-                meta=line.get("metadata", {}),
-            )
-            await self.journal_lines.create(jel)
-
-        return je
-
-    async def _post_journal_entry(self, journal_entry_id: UUID) -> JournalEntry:
-        """Post a journal entry (mark as posted and update account balances)."""
-        je = await self.journal_entries.get(journal_entry_id)
-        if not je:
-            raise AccountingError(f"Journal entry {journal_entry_id} not found")
-        if je.is_posted:
-            return je
-
-        # Update account balances
-        lines = await self.journal_lines.get_by_journal_entry(journal_entry_id)
-        for line in lines:
-            account = await self.accounts.get(line.account_id)
-            if account:
-                account.current_balance += line.debit_amount - line.credit_amount
-
-        je.is_posted = True
-        je.posted_date = datetime.utcnow()
-        await self.db.flush()
-        return je
-
-    async def _create_opening_entry(self, player: Player) -> JournalEntry:
-        """Create opening balance journal entry for new player."""
-        accounts = await self._get_or_create_system_accounts()
-        return await self._create_journal_entry(
-            reference=f"OPEN-{player.account_reference}-{datetime.utcnow().strftime('%Y%m%d')}",
-            description=f"Account opening for player {player.username}",
-            lines=[
-                {
-                    "account_id": accounts["CUSTOMER_WALLET"].id,
-                    "credit": "0",
-                    "debit": "0",
-                    "description": "Initial wallet balance",
-                    "player_id": player.id,
-                }
-            ],
-            source_type="PLAYER_REGISTRATION",
-            source_id=player.id,
-        )
-
-    # ==================== Deposit Processing ====================
-
-    async def process_deposit(
+    async def credit_verified_deposit(
         self,
         deposit_request_id: UUID,
         mpesa_receipt_number: str,
         amount: Decimal,
         transaction_date: datetime,
-        processing_fee: Decimal = Decimal("0"),
+        processing_fee: Decimal = Decimal("0.00"),
+        source_channel: str = "STK_PUSH",
     ) -> JournalEntry:
-        """Process a successful deposit with double-entry accounting."""
+        """Credit player wallet exactly once for a verified M-Pesa deposit and post balanced GL."""
+        gross_amount = money(amount)
+        fee_amount = money(processing_fee)
+        if gross_amount <= Decimal("0.00"):
+            raise InvalidTransactionError("Deposit amount must be positive")
+        if fee_amount < Decimal("0.00") or fee_amount > gross_amount:
+            raise InvalidTransactionError("Invalid processing fee")
+
         deposit = await self.db.get(DepositRequest, deposit_request_id)
         if not deposit:
             raise InvalidTransactionError(f"Deposit request {deposit_request_id} not found")
+        if deposit.status == TransactionStatus.COMPLETED:
+            existing_je = await self.accounting.db.execute(
+                select(JournalEntry).where(
+                    JournalEntry.source_type == "DEPOSIT",
+                    JournalEntry.source_id == deposit_request_id,
+                )
+            )
+            found = existing_je.scalar_one_or_none()
+            if found:
+                return found
+            raise InvalidTransactionError("Deposit already completed")
 
         player = await self.players.get(deposit.player_id)
         if not player:
             raise PlayerNotFoundError(f"Player {deposit.player_id} not found")
 
-        accounts = await self._get_or_create_system_accounts()
-        net_amount = amount - processing_fee
-
-        # Update wallet
+        accounts = await self.accounting.get_system_accounts()
         wallet = await self.wallets.update_balance(
             player.id,
-            available_delta=net_amount,
+            available_delta=gross_amount,
+            deposits_delta=gross_amount,
         )
 
-        # Create wallet ledger entry
+        # Double-entry:
+        # Debit 1100 M-Pesa Collection = gross (or net + Debit 5100 Fee = fee)
+        # Credit 2100 Customer Wallet Liability = gross (player always receives full deposited stake; operator absorbs fee if any)
+        net_cash = gross_amount - fee_amount
+        je_lines = [
+            {
+                "account_id": accounts["MPESA_COLLECTION"].id,
+                "debit": net_cash,
+                "credit": Decimal("0.00"),
+                "description": f"M-Pesa {source_channel} collection {mpesa_receipt_number}",
+            },
+            {
+                "account_id": accounts["CUSTOMER_WALLET"].id,
+                "debit": Decimal("0.00"),
+                "credit": gross_amount,
+                "description": f"Player deposit credit {player.account_reference}",
+                "player_id": player.id,
+            },
+        ]
+        if fee_amount > Decimal("0.00"):
+            je_lines.append(
+                {
+                    "account_id": accounts["MPESA_FEES"].id,
+                    "debit": fee_amount,
+                    "credit": Decimal("0.00"),
+                    "description": f"M-Pesa collection fee {mpesa_receipt_number}",
+                }
+            )
+
+        je = await self.accounting.create_and_post_journal_entry(
+            reference=f"DEP-{mpesa_receipt_number}",
+            description=f"Verified M-Pesa {source_channel} deposit for {player.account_reference}",
+            lines=je_lines,
+            source_type="DEPOSIT",
+            source_id=deposit.id,
+            transaction_date=transaction_date,
+        )
+
         await self.ledger.create_entry(
             player_id=player.id,
             entry_type=LedgerEntryType.MPESA_COLLECTION,
-            amount=net_amount,
+            amount=gross_amount,
+            reserved_delta=Decimal("0.00"),
             balance_after=wallet.available_balance,
-            description=f"M-Pesa deposit {mpesa_receipt_number}",
-            reference_id=deposit_request_id,
+            reserved_after=wallet.reserved_balance,
+            promotional_after=wallet.promotional_balance,
+            description=f"M-Pesa {source_channel} deposit {mpesa_receipt_number}",
+            reference_id=deposit.id,
             reference_type="DEPOSIT",
-            meta={
-                "mpesa_receipt": mpesa_receipt_number,
-                "gross_amount": str(amount),
-                "processing_fee": str(processing_fee),
-            },
+            journal_entry_id=je.id,
+            meta={"mpesa_receipt": mpesa_receipt_number, "channel": source_channel},
         )
 
-        # Create journal entry
-        reference = f"DEP-{mpesa_receipt_number}-{datetime.utcnow().strftime('%Y%m%d')}"
-        je = await self._create_journal_entry(
-            reference=reference,
-            description=f"M-Pesa deposit from {player.phone_number}",
-            source_type="DEPOSIT",
-            source_id=deposit_request_id,
-            transaction_date=transaction_date,
+        deposit.status = TransactionStatus.COMPLETED
+        deposit.mpesa_receipt_number = mpesa_receipt_number
+        deposit.transaction_date = transaction_date
+        deposit.completed_at = utc_now()
+        await self.db.flush()
+        return je
+
+    async def record_unallocated_c2b_receipt(
+        self,
+        c2b_transaction_id: UUID,
+        mpesa_receipt_number: str,
+        amount: Decimal,
+        account_reference: str,
+        transaction_date: datetime,
+    ) -> JournalEntry:
+        """Book unmatched C2B receipt to 2120 Unallocated Customer Payments without crediting any wallet."""
+        gross_amount = money(amount)
+        accounts = await self.accounting.get_system_accounts()
+        return await self.accounting.create_and_post_journal_entry(
+            reference=f"UNALLOC-{mpesa_receipt_number}",
+            description=f"Unmatched PayBill payment {mpesa_receipt_number} (ref={account_reference})",
             lines=[
-                # Debit: M-Pesa Collection (Asset increases)
                 {
                     "account_id": accounts["MPESA_COLLECTION"].id,
-                    "debit": str(amount),
-                    "credit": "0",
-                    "description": f"M-Pesa collection {mpesa_receipt_number}",
+                    "debit": gross_amount,
+                    "credit": Decimal("0.00"),
+                    "description": f"Unmatched PayBill receipt {mpesa_receipt_number}",
                 },
-                # Credit: M-Pesa Fees (Expense)
                 {
-                    "account_id": accounts["MPESA_FEES"].id,
-                    "debit": "0",
-                    "credit": str(processing_fee),
-                    "description": f"M-Pesa transaction fee",
+                    "account_id": accounts["UNALLOCATED_PAYMENTS"].id,
+                    "debit": Decimal("0.00"),
+                    "credit": gross_amount,
+                    "description": f"Suspense unallocated payment {mpesa_receipt_number}",
                 },
-                # Credit: Customer Wallet (Liability increases)
+            ],
+            source_type="UNALLOCATED_C2B",
+            source_id=c2b_transaction_id,
+            transaction_date=transaction_date,
+        )
+
+    async def allocate_c2b_to_player(
+        self,
+        unmatched_id: UUID,
+        player_id: UUID,
+        deposit_request_id: UUID,
+        mpesa_receipt_number: str,
+        amount: Decimal,
+        transaction_date: datetime,
+        admin_user_id: UUID,
+    ) -> JournalEntry:
+        """Reclassify Unallocated Customer Payment to player's wallet with full GL reclassification."""
+        gross_amount = money(amount)
+        player = await self.players.get(player_id)
+        if not player:
+            raise PlayerNotFoundError(f"Player {player_id} not found")
+
+        accounts = await self.accounting.get_system_accounts()
+        wallet = await self.wallets.update_balance(
+            player.id,
+            available_delta=gross_amount,
+            deposits_delta=gross_amount,
+        )
+
+        je = await self.accounting.create_and_post_journal_entry(
+            reference=f"ALLOC-{mpesa_receipt_number}",
+            description=f"Admin allocation of {mpesa_receipt_number} to {player.account_reference}",
+            lines=[
+                {
+                    "account_id": accounts["UNALLOCATED_PAYMENTS"].id,
+                    "debit": gross_amount,
+                    "credit": Decimal("0.00"),
+                    "description": f"Clear unallocated receipt {mpesa_receipt_number}",
+                },
                 {
                     "account_id": accounts["CUSTOMER_WALLET"].id,
-                    "debit": "0",
-                    "credit": str(net_amount),
-                    "description": f"Player wallet credit {player.username}",
+                    "debit": Decimal("0.00"),
+                    "credit": gross_amount,
+                    "description": f"Allocate deposit to {player.account_reference}",
                     "player_id": player.id,
                 },
             ],
+            source_type="C2B_ALLOCATION",
+            source_id=unmatched_id,
+            transaction_date=transaction_date,
+            created_by=admin_user_id,
         )
 
-        await self._post_journal_entry(je.id)
-
-        # Update deposit request
-        deposit.status = TxnStatus.COMPLETED
-        deposit.mpesa_receipt_number = mpesa_receipt_number
-        deposit.transaction_date = transaction_date
-        deposit.completed_at = datetime.utcnow()
-
+        await self.ledger.create_entry(
+            player_id=player.id,
+            entry_type=LedgerEntryType.C2B_ALLOCATION,
+            amount=gross_amount,
+            balance_after=wallet.available_balance,
+            reserved_after=wallet.reserved_balance,
+            promotional_after=wallet.promotional_balance,
+            description=f"Allocated PayBill deposit {mpesa_receipt_number}",
+            reference_id=deposit_request_id,
+            reference_type="DEPOSIT",
+            journal_entry_id=je.id,
+            meta={"mpesa_receipt": mpesa_receipt_number, "allocated_by": str(admin_user_id)},
+        )
         return je
 
-    # ==================== Withdrawal Processing ====================
+    # ==================== Withdrawal Reservation & Payout ====================
 
-    async def create_withdrawal_reservation(
+    async def reserve_withdrawal_funds(
         self,
         withdrawal_request_id: UUID,
         amount: Decimal,
     ) -> WalletLedger:
-        """Reserve funds for withdrawal (move from available to reserved)."""
+        """Atomically move withdrawal amount from available_balance to reserved_balance."""
+        amt = money(amount)
         withdrawal = await self.db.get(WithdrawalRequest, withdrawal_request_id)
         if not withdrawal:
             raise InvalidTransactionError(f"Withdrawal request {withdrawal_request_id} not found")
+        if withdrawal.reservation_ledger_id is not None:
+            existing_ledger = await self.ledger.get(withdrawal.reservation_ledger_id)
+            if existing_ledger:
+                return existing_ledger
 
-        # Reserve funds
         wallet = await self.wallets.update_balance(
             withdrawal.player_id,
-            available_delta=-amount,
-            reserved_delta=amount,
+            available_delta=-amt,
+            reserved_delta=amt,
         )
 
-        # Create ledger entry for reservation
-        ledger_entry = await self.ledger.create_entry(
-            player_id=withdrawal.player_id,
-            entry_type=LedgerEntryType.RESERVED_WITHDRAWAL,
-            amount=-amount,  # Negative = debit from available
-            balance_after=wallet.available_balance,
-            description=f"Withdrawal reservation {withdrawal.id}",
-            reference_id=withdrawal_request_id,
-            reference_type="WITHDRAWAL_RESERVATION",
-        )
-
-        # Create journal entry for reservation
-        accounts = await self._get_or_create_system_accounts()
-        reference = f"WDR-RSV-{withdrawal.id}-{datetime.utcnow().strftime('%Y%m%d')}"
-        je = await self._create_journal_entry(
-            reference=reference,
-            description=f"Withdrawal reservation for player {withdrawal.player_id}",
-            source_type="WITHDRAWAL_RESERVATION",
-            source_id=withdrawal_request_id,
+        accounts = await self.accounting.get_system_accounts()
+        je = await self.accounting.create_and_post_journal_entry(
+            reference=f"WDR-RSV-{str(withdrawal.id)[:8].upper()}",
+            description=f"Withdrawal funds reservation {withdrawal.id}",
             lines=[
                 {
                     "account_id": accounts["CUSTOMER_WALLET"].id,
-                    "debit": str(amount),
-                    "credit": "0",
-                    "description": f"Reserve for withdrawal {withdrawal.id}",
+                    "debit": amt,
+                    "credit": Decimal("0.00"),
+                    "description": f"Reserve funds for withdrawal {withdrawal.id}",
                     "player_id": withdrawal.player_id,
                 },
                 {
                     "account_id": accounts["RESERVED_WITHDRAWAL"].id,
-                    "debit": "0",
-                    "credit": str(amount),
-                    "description": f"Withdrawal reserve liability",
+                    "debit": Decimal("0.00"),
+                    "credit": amt,
+                    "description": f"Withdrawal reserve liability {withdrawal.id}",
                     "player_id": withdrawal.player_id,
                 },
             ],
+            source_type="WITHDRAWAL_RESERVATION",
+            source_id=withdrawal.id,
         )
-        await self._post_journal_entry(je.id)
+
+        ledger_entry = await self.ledger.create_entry(
+            player_id=withdrawal.player_id,
+            entry_type=LedgerEntryType.RESERVED_WITHDRAWAL,
+            amount=-amt,
+            reserved_delta=amt,
+            balance_after=wallet.available_balance,
+            reserved_after=wallet.reserved_balance,
+            promotional_after=wallet.promotional_balance,
+            description=f"Withdrawal reservation {withdrawal.id}",
+            reference_id=withdrawal.id,
+            reference_type="WITHDRAWAL_RESERVATION",
+            journal_entry_id=je.id,
+        )
 
         withdrawal.reservation_ledger_id = ledger_entry.id
         await self.db.flush()
-
         return ledger_entry
 
     async def release_withdrawal_reservation(
         self,
         withdrawal_request_id: UUID,
-        reason: str = "Withdrawal cancelled",
+        reason: str = "Withdrawal rejected or failed",
     ) -> JournalEntry:
-        """Release reserved funds back to available balance."""
+        """Release reserved funds back to available balance on rejection or confirmed B2C failure."""
         withdrawal = await self.db.get(WithdrawalRequest, withdrawal_request_id)
         if not withdrawal:
             raise InvalidTransactionError(f"Withdrawal request {withdrawal_request_id} not found")
-
         if not withdrawal.reservation_ledger_id:
-            raise InvalidTransactionError("No reservation to release")
+            raise InvalidTransactionError("No active reservation to release")
 
-        # Get reservation ledger entry to find amount
-        reservation = await self.ledger.get(withdrawal.reservation_ledger_id)
-        if not reservation:
-            raise InvalidTransactionError("Reservation ledger entry not found")
-
-        amount = abs(reservation.amount)  # Amount is negative in reservation
-
-        # Release funds
+        amt = money(withdrawal.amount)
         wallet = await self.wallets.update_balance(
             withdrawal.player_id,
-            available_delta=amount,
-            reserved_delta=-amount,
+            available_delta=amt,
+            reserved_delta=-amt,
         )
 
-        # Create ledger entry for release
-        await self.ledger.create_entry(
-            player_id=withdrawal.player_id,
-            entry_type=LedgerEntryType.RESERVED_WITHDRAWAL,
-            amount=amount,  # Positive = credit to available
-            balance_after=wallet.available_balance,
-            description=f"Reservation released: {reason}",
-            reference_id=withdrawal_request_id,
-            reference_type="WITHDRAWAL_RELEASE",
-            meta={"reason": reason},
-        )
-
-        # Create journal entry for release
-        accounts = await self._get_or_create_system_accounts()
-        reference = f"WDR-REL-{withdrawal.id}-{datetime.utcnow().strftime('%Y%m%d')}"
-        je = await self._create_journal_entry(
-            reference=reference,
-            description=f"Release withdrawal reservation: {reason}",
-            source_type="WITHDRAWAL_RELEASE",
-            source_id=withdrawal_request_id,
+        accounts = await self.accounting.get_system_accounts()
+        je = await self.accounting.create_and_post_journal_entry(
+            reference=f"WDR-REL-{str(withdrawal.id)[:8].upper()}",
+            description=f"Release withdrawal reservation {withdrawal.id}: {reason}",
             lines=[
                 {
                     "account_id": accounts["RESERVED_WITHDRAWAL"].id,
-                    "debit": str(amount),
-                    "credit": "0",
-                    "description": f"Release withdrawal reserve",
+                    "debit": amt,
+                    "credit": Decimal("0.00"),
+                    "description": f"Release withdrawal reserve {withdrawal.id}",
                     "player_id": withdrawal.player_id,
                 },
                 {
                     "account_id": accounts["CUSTOMER_WALLET"].id,
-                    "debit": "0",
-                    "credit": str(amount),
-                    "description": f"Return to available balance",
+                    "debit": Decimal("0.00"),
+                    "credit": amt,
+                    "description": f"Return funds to player wallet {withdrawal.id}",
                     "player_id": withdrawal.player_id,
                 },
             ],
+            source_type="WITHDRAWAL_RELEASE",
+            source_id=withdrawal.id,
         )
-        await self._post_journal_entry(je.id)
+
+        await self.ledger.create_entry(
+            player_id=withdrawal.player_id,
+            entry_type=LedgerEntryType.WITHDRAWAL_RELEASE,
+            amount=amt,
+            reserved_delta=-amt,
+            balance_after=wallet.available_balance,
+            reserved_after=wallet.reserved_balance,
+            promotional_after=wallet.promotional_balance,
+            description=f"Withdrawal reservation released: {reason}",
+            reference_id=withdrawal.id,
+            reference_type="WITHDRAWAL_RELEASE",
+            journal_entry_id=je.id,
+            meta={"reason": reason},
+        )
 
         withdrawal.reservation_ledger_id = None
         await self.db.flush()
-
         return je
 
-    async def process_withdrawal_payout(
+    async def finalize_withdrawal_payout(
         self,
         withdrawal_request_id: UUID,
         mpesa_receipt_number: str,
         amount: Decimal,
-        processing_fee: Decimal,
-        transaction_date: datetime,
+        processing_fee: Decimal = Decimal("0.00"),
+        transaction_date: Optional[datetime] = None,
     ) -> JournalEntry:
-        """Process successful withdrawal payout (B2C)."""
+        """Finalize B2C payout by clearing reserved balance (NEVER returning to available) and posting GL."""
         withdrawal = await self.db.get(WithdrawalRequest, withdrawal_request_id)
         if not withdrawal:
             raise InvalidTransactionError(f"Withdrawal request {withdrawal_request_id} not found")
+        if not withdrawal.reservation_ledger_id:
+            raise InvalidTransactionError("Withdrawal has no active fund reservation to settle")
 
-        # Release reservation and move to payout
-        if withdrawal.reservation_ledger_id:
-            await self.release_withdrawal_reservation(withdrawal_request_id, "Payout completed")
+        amt = money(amount)
+        fee = money(processing_fee)
 
-        accounts = await self._get_or_create_system_accounts()
+        wallet = await self.wallets.update_balance(
+            withdrawal.player_id,
+            available_delta=Decimal("0.00"),
+            reserved_delta=-amt,
+            withdrawals_delta=amt,
+        )
 
-        # Create journal entry
-        reference = f"WDR-PAY-{mpesa_receipt_number}-{datetime.utcnow().strftime('%Y%m%d')}"
-        je = await self._create_journal_entry(
-            reference=reference,
-            description=f"M-Pesa B2C payout {mpesa_receipt_number}",
-            source_type="WITHDRAWAL_PAYOUT",
-            source_id=withdrawal_request_id,
-            transaction_date=transaction_date,
-            lines=[
-                # Debit: Reserved Withdrawal (liability decreases)
-                {
-                    "account_id": accounts["RESERVED_WITHDRAWAL"].id,
-                    "debit": str(amount),
-                    "credit": "0",
-                    "description": f"Clear withdrawal reserve",
-                    "player_id": withdrawal.player_id,
-                },
-                # Debit: M-Pesa Fees (Expense)
+        accounts = await self.accounting.get_system_accounts()
+        lines = [
+            {
+                "account_id": accounts["RESERVED_WITHDRAWAL"].id,
+                "debit": amt,
+                "credit": Decimal("0.00"),
+                "description": f"Settle reserved withdrawal {mpesa_receipt_number}",
+                "player_id": withdrawal.player_id,
+            },
+            {
+                "account_id": accounts["MPESA_PAYOUT"].id,
+                "debit": Decimal("0.00"),
+                "credit": amt + fee,
+                "description": f"M-Pesa B2C payout {mpesa_receipt_number}",
+            },
+        ]
+        if fee > Decimal("0.00"):
+            lines.append(
                 {
                     "account_id": accounts["MPESA_FEES"].id,
-                    "debit": str(processing_fee),
-                    "credit": "0",
-                    "description": f"B2C transaction fee",
-                },
-                # Credit: M-Pesa Payout (Asset decreases)
-                {
-                    "account_id": accounts["MPESA_PAYOUT"].id,
-                    "debit": "0",
-                    "credit": str(amount + processing_fee),
-                    "description": f"M-Pesa B2C payout {mpesa_receipt_number}",
-                },
-            ],
-        )
-        await self._post_journal_entry(je.id)
+                    "debit": fee,
+                    "credit": Decimal("0.00"),
+                    "description": f"B2C disbursement fee {mpesa_receipt_number}",
+                }
+            )
 
+        je = await self.accounting.create_and_post_journal_entry(
+            reference=f"WDR-PAY-{mpesa_receipt_number}",
+            description=f"M-Pesa B2C payout {mpesa_receipt_number}",
+            lines=lines,
+            source_type="WITHDRAWAL_PAYOUT",
+            source_id=withdrawal.id,
+            transaction_date=transaction_date or utc_now(),
+        )
+
+        await self.ledger.create_entry(
+            player_id=withdrawal.player_id,
+            entry_type=LedgerEntryType.WITHDRAWAL_SETTLEMENT,
+            amount=Decimal("0.00"),
+            reserved_delta=-amt,
+            balance_after=wallet.available_balance,
+            reserved_after=wallet.reserved_balance,
+            promotional_after=wallet.promotional_balance,
+            description=f"M-Pesa B2C payout settled {mpesa_receipt_number}",
+            reference_id=withdrawal.id,
+            reference_type="WITHDRAWAL_PAYOUT",
+            journal_entry_id=je.id,
+            meta={"mpesa_receipt": mpesa_receipt_number, "fee": str(fee)},
+        )
+
+        withdrawal.reservation_ledger_id = None
+        await self.db.flush()
         return je
 
-    # ==================== Gaming Transactions ====================
+    # ==================== Gaming Transactions (White-Label) ====================
 
     async def process_gaming_transaction(
         self,
@@ -508,175 +513,200 @@ class WalletService:
         amount: Decimal,
         provider_transaction_id: str,
         idempotency_key: str,
-        balance_before: Decimal,
-        balance_after: Decimal,
+        provider_game_id: Optional[str] = None,
+        provider_round_id: Optional[str] = None,
+        game_name: Optional[str] = None,
+        bet_id: Optional[str] = None,
+        round_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
-    ) -> GamingTransaction:
-        """Process a gaming transaction (bet, win, refund, bonus)."""
-        # Check idempotency
+    ) -> tuple[GamingTransaction, bool]:
+        """Idempotently process gaming activity with atomic wallet update and double-entry GL.
+
+        Returns (gaming_txn, created_now). Safe on duplicate retries via idempotency_key.
+        """
         existing = await self.db.execute(
             select(GamingTransaction).where(GamingTransaction.idempotency_key == idempotency_key)
         )
-        if existing.scalar_one_or_none():
-            raise InvalidTransactionError(f"Duplicate gaming transaction: {idempotency_key}")
+        existing_txn = existing.scalar_one_or_none()
+        if existing_txn:
+            return existing_txn, False
 
-        # Determine entry type and wallet balance impact
-        entry_type_map = {
-            GamingTransactionType.BET_PLACEMENT: (LedgerEntryType.GAME_PROVIDER_FEES, -1),
-            GamingTransactionType.BET_SETTLEMENT: (LedgerEntryType.GROSS_GAMING_REVENUE, -1),
-            GamingTransactionType.WINNING_CREDIT: (LedgerEntryType.GROSS_GAMING_REVENUE, 1),
-            GamingTransactionType.BET_CANCELLATION: (LedgerEntryType.GAME_PROVIDER_FEES, 1),
-            GamingTransactionType.BET_REFUND: (LedgerEntryType.GAME_PROVIDER_FEES, 1),
-            GamingTransactionType.BONUS_CREDIT: (LedgerEntryType.OTHER_REVENUE, 1),
-            GamingTransactionType.PROMOTIONAL_ADJUSTMENT: (LedgerEntryType.OTHER_REVENUE, 1),
-            GamingTransactionType.JACKPOT_CONTRIBUTION: (LedgerEntryType.GROSS_GAMING_REVENUE, -1),
-            GamingTransactionType.JACKPOT_PAYOUT: (LedgerEntryType.GROSS_GAMING_REVENUE, 1),
-        }
+        amt = money(amount)
+        if amt <= Decimal("0.00"):
+            raise InvalidTransactionError("Gaming transaction amount must be positive")
 
-        entry_type, direction = entry_type_map.get(transaction_type, (LedgerEntryType.GAME_PROVIDER_FEES, -1))
-        wallet_delta = amount * direction
+        accounts = await self.accounting.get_system_accounts()
+        current_wallet = await self.get_wallet(player_id)
+        balance_before = current_wallet.available_balance
 
-        # Update wallet
+        is_real_money = True
+        available_delta = Decimal("0.00")
+        promo_delta = Decimal("0.00")
+        wagers_delta = Decimal("0.00")
+        winnings_delta = Decimal("0.00")
+
+        if transaction_type in (
+            GamingTransactionType.BET_PLACEMENT,
+            GamingTransactionType.BET_SETTLEMENT,
+            GamingTransactionType.JACKPOT_CONTRIBUTION,
+        ):
+            available_delta = -amt
+            wagers_delta = amt
+            ledger_type = LedgerEntryType.BET_WAGER
+            je_lines = [
+                {
+                    "account_id": accounts["CUSTOMER_WALLET"].id,
+                    "debit": amt,
+                    "credit": Decimal("0.00"),
+                    "description": f"{transaction_type.value} {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+                {
+                    "account_id": accounts["GROSS_GAMING_REVENUE"].id,
+                    "debit": Decimal("0.00"),
+                    "credit": amt,
+                    "description": f"Real-money wager GGR {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+            ]
+        elif transaction_type in (GamingTransactionType.WINNING_CREDIT, GamingTransactionType.JACKPOT_PAYOUT):
+            available_delta = amt
+            winnings_delta = amt
+            ledger_type = LedgerEntryType.WIN_PAYOUT
+            je_lines = [
+                {
+                    "account_id": accounts["GROSS_GAMING_REVENUE"].id,
+                    "debit": amt,
+                    "credit": Decimal("0.00"),
+                    "description": f"Player win debit GGR {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+                {
+                    "account_id": accounts["CUSTOMER_WALLET"].id,
+                    "debit": Decimal("0.00"),
+                    "credit": amt,
+                    "description": f"Player win credit {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+            ]
+        elif transaction_type in (GamingTransactionType.BET_CANCELLATION, GamingTransactionType.BET_REFUND):
+            available_delta = amt
+            wagers_delta = -amt
+            ledger_type = LedgerEntryType.BET_VOID_REFUND
+            je_lines = [
+                {
+                    "account_id": accounts["GROSS_GAMING_REVENUE"].id,
+                    "debit": amt,
+                    "credit": Decimal("0.00"),
+                    "description": f"Void/refund reversal from GGR {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+                {
+                    "account_id": accounts["CUSTOMER_WALLET"].id,
+                    "debit": Decimal("0.00"),
+                    "credit": amt,
+                    "description": f"Void/refund credit to wallet {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+            ]
+        else:
+            # BONUS_CREDIT / PROMOTIONAL_ADJUSTMENT - tracked in promotional_balance, excluded from real-money GGR
+            is_real_money = False
+            promo_delta = amt
+            ledger_type = LedgerEntryType.PROMO_BONUS
+            je_lines = [
+                {
+                    "account_id": accounts["PROMO_BONUS_EXPENSE"].id,
+                    "debit": amt,
+                    "credit": Decimal("0.00"),
+                    "description": f"Promotional credit {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+                {
+                    "account_id": accounts["CUSTOMER_WALLET"].id,
+                    "debit": Decimal("0.00"),
+                    "credit": amt,
+                    "description": f"Promotional wallet liability {provider_transaction_id}",
+                    "player_id": player_id,
+                },
+            ]
+
         wallet = await self.wallets.update_balance(
             player_id,
-            available_delta=wallet_delta,
+            available_delta=available_delta,
+            promotional_delta=promo_delta,
+            wagers_delta=wagers_delta,
+            winnings_delta=winnings_delta,
         )
 
-        # Verify balance matches
-        if wallet.available_balance != balance_after:
-            # Allow small rounding differences
-            if abs(wallet.available_balance - balance_after) > Decimal("0.01"):
-                raise InvalidTransactionError(
-                    f"Balance mismatch: expected {balance_after}, got {wallet.available_balance}"
-                )
-
-        # Create gaming transaction record
+        signed_amount = available_delta if available_delta != Decimal("0.00") else promo_delta
         gaming_txn = GamingTransaction(
             player_id=player_id,
             transaction_type=transaction_type,
             provider_transaction_id=provider_transaction_id,
-            amount=amount * direction,
+            provider_game_id=provider_game_id,
+            provider_round_id=provider_round_id,
+            amount=signed_amount,
+            is_real_money=is_real_money,
             balance_before=balance_before,
             balance_after=wallet.available_balance,
-            status=TxnStatus.COMPLETED,
+            status=TransactionStatus.COMPLETED,
+            game_name=game_name,
+            bet_id=bet_id,
+            round_id=round_id,
             idempotency_key=idempotency_key,
             meta=metadata or {},
         )
         self.db.add(gaming_txn)
         await self.db.flush()
 
-        # Create wallet ledger entry
-        await self.ledger.create_entry(
-            player_id=player_id,
-            entry_type=entry_type,
-            amount=wallet_delta,
-            balance_after=wallet.available_balance,
-            description=f"Gaming: {transaction_type.value} - {provider_transaction_id}",
-            reference_id=gaming_txn.id,
-            reference_type="GAMING",
-            meta=metadata or {},
-        )
-
-        # Create journal entry for accounting
-        accounts = await self._get_or_create_system_accounts()
-        reference = f"GAM-{provider_transaction_id[:20]}-{datetime.utcnow().strftime('%Y%m%d')}"
-
-        if direction == -1:  # Player loses (bet placement, jackpot contribution)
-            lines = [
-                {
-                    "account_id": accounts["CUSTOMER_WALLET"].id,
-                    "debit": str(amount),
-                    "credit": "0",
-                    "description": f"Gaming {transaction_type.value}",
-                    "player_id": player_id,
-                },
-                {
-                    "account_id": accounts[entry_type.name].id,
-                    "debit": "0",
-                    "credit": str(amount),
-                    "description": f"Gaming revenue {transaction_type.value}",
-                    "player_id": player_id,
-                },
-            ]
-        else:  # Player wins (winning credit, refund, bonus)
-            lines = [
-                {
-                    "account_id": accounts[entry_type.name].id,
-                    "debit": str(amount),
-                    "credit": "0",
-                    "description": f"Gaming payout {transaction_type.value}",
-                    "player_id": player_id,
-                },
-                {
-                    "account_id": accounts["CUSTOMER_WALLET"].id,
-                    "debit": "0",
-                    "credit": str(amount),
-                    "description": f"Player win {transaction_type.value}",
-                    "player_id": player_id,
-                },
-            ]
-
-        je = await self._create_journal_entry(
-            reference=reference,
-            description=f"Gaming transaction: {transaction_type.value}",
+        je = await self.accounting.create_and_post_journal_entry(
+            reference=f"GAM-{provider_transaction_id[:40]}",
+            description=f"Gaming {transaction_type.value}: {provider_transaction_id}",
+            lines=je_lines,
             source_type="GAMING",
             source_id=gaming_txn.id,
-            lines=lines,
-        )
-        await self._post_journal_entry(je.id)
-
-        return gaming_txn
-
-    # ==================== Reconciliation ====================
-
-    async def get_wallet_trial_balance(self, as_of: Optional[datetime] = None) -> List[Dict[str, Any]]:
-        """Get trial balance of all player wallets."""
-        accounts = await self._get_or_create_system_accounts()
-        customer_wallet = accounts["CUSTOMER_WALLET"]
-
-        # Sum all journal entry lines for customer wallet account
-        query = select(
-            JournalEntryLine.player_id,
-            func.sum(JournalEntryLine.debit_amount - JournalEntryLine.credit_amount).label("balance")
-        ).join(JournalEntry).where(
-            JournalEntryLine.account_id == customer_wallet.id,
-            JournalEntry.is_posted == True,
         )
 
-        if as_of:
-            query = query.where(JournalEntry.transaction_date <= as_of)
+        await self.ledger.create_entry(
+            player_id=player_id,
+            entry_type=ledger_type,
+            amount=available_delta,
+            promotional_delta=promo_delta,
+            balance_after=wallet.available_balance,
+            reserved_after=wallet.reserved_balance,
+            promotional_after=wallet.promotional_balance,
+            description=f"{transaction_type.value}: {provider_transaction_id}",
+            reference_id=gaming_txn.id,
+            reference_type="GAMING",
+            journal_entry_id=je.id,
+            meta=metadata or {},
+        )
+        return gaming_txn, True
 
-        query = query.group_by(JournalEntryLine.player_id)
+    async def verify_wallet_ledger_invariant(self, player_id: UUID) -> Dict[str, Any]:
+        """Verify wallet balances agree exactly with sum of append-only ledger rows."""
+        wallet = await self.get_wallet(player_id)
+        avail_sum, res_sum, promo_sum = (
+            await self.db.execute(
+                select(
+                    func.coalesce(func.sum(WalletLedger.amount), Decimal("0.00")),
+                    func.coalesce(func.sum(WalletLedger.reserved_delta), Decimal("0.00")),
+                    func.coalesce(func.sum(WalletLedger.promotional_delta), Decimal("0.00")),
+                ).where(WalletLedger.player_id == player_id)
+            )
+        ).one()
 
-        result = await self.db.execute(query)
-        balances = result.all()
-
-        trial_balance = []
-        for player_id, balance in balances:
-            player = await self.players.get(player_id)
-            if player:
-                trial_balance.append({
-                    "player_id": str(player_id),
-                    "account_reference": player.account_reference,
-                    "username": player.username,
-                    "phone_number": player.phone_number,
-                    "balance": balance or Decimal("0"),
-                })
-
-        return trial_balance
-
-    async def get_gl_trial_balance(self, as_of: Optional[datetime] = None) -> List[Dict[str, Any]]:
-        """Get general ledger trial balance."""
-        accounts = await self.accounts.get_system_accounts()
-        trial_balance = []
-
-        for account in accounts:
-            balance = await self.journal_lines.get_account_balance(account.id, as_of)
-            trial_balance.append({
-                "account_code": account.code,
-                "account_name": account.name,
-                "account_type": account.account_type.value,
-                "balance": balance,
-            })
-
-        return trial_balance
+        avail_diff = wallet.available_balance - money(avail_sum)
+        res_diff = wallet.reserved_balance - money(res_sum)
+        promo_diff = wallet.promotional_balance - money(promo_sum)
+        return {
+            "player_id": str(player_id),
+            "matches": avail_diff == 0 and res_diff == 0 and promo_diff == 0,
+            "wallet_available": wallet.available_balance,
+            "ledger_available": money(avail_sum),
+            "wallet_reserved": wallet.reserved_balance,
+            "ledger_reserved": money(res_sum),
+            "wallet_promotional": wallet.promotional_balance,
+            "ledger_promotional": money(promo_sum),
+        }

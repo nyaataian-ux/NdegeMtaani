@@ -7,9 +7,7 @@ import {
   ChevronRight,
   CircleDot,
   Disc,
-  Gamepad2,
   History,
-  Home,
   Lock,
   Plane,
   RotateCcw,
@@ -90,7 +88,7 @@ const GAME_CARDS: {
     image: '/src/assets/images/card_crash_flight_1795808812806.jpg',
     alt: 'Red stunt plane climbing through emerald twilight sky over golden horizon',
     description:
-      'Launch Ndege Mtaani from 1.00× with as little as 10 Ksh and lock in your cash-out before takeoff ends.',
+      'Launch from 1.00× with as little as 10 Ksh and lock in your cash-out before takeoff ends.',
   },
   {
     id: 'wheel',
@@ -101,7 +99,7 @@ const GAME_CARDS: {
     image: '/src/assets/images/card_spin_wheel_1795808810314.jpg',
     alt: 'Precision mechanical brushed-brass and emerald enamel prize wheel',
     description:
-      'Pick your Ksh stake, spin the illuminated brass wheel, and score instant multipliers.',
+      'Pick your Ksh stake, spin the illuminated brass wheel, and hit instant multipliers.',
   },
   {
     id: 'lotto',
@@ -112,7 +110,7 @@ const GAME_CARDS: {
     image: '/src/assets/images/card_lucky_lotto_1795808812201.jpg',
     alt: 'Glossy emerald green, gold, and ivory lottery spheres in a steel glass draw chamber',
     description:
-      'Pick five numbers from 1 to 30, trigger the sphere draw, and match up to five numbers.',
+      'Pick five numbers from 1 to 30, run the pneumatic sphere draw, and match up to five numbers.',
   },
   {
     id: 'football',
@@ -121,26 +119,88 @@ const GAME_CARDS: {
     meta: '60-Second Matches · 1X2',
     highlight: '3 Virtual Leagues',
     image: '',
-    alt: 'Virtual football match',
+    alt: 'Floodlit virtual stadium pitch with tactical match markers',
     description:
-      'Follow server-timed virtual matches, place demo-credit 1X2 picks, and see results settle at full-time.',
+      'Follow live 60-second virtual matches, place 1X2 picks, and watch goals settle at full-time.',
   },
 ];
+
+function VirtualPitchIllustration() {
+  return (
+    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#0B3B24] via-[#135334] to-[#091811]">
+      <svg
+        viewBox="0 0 320 200"
+        className="h-full w-full opacity-90"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id="stadiumGlow" cx="50%" cy="22%" r="70%">
+            <stop offset="0%" stopColor="#34D399" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#06150E" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <rect width="320" height="200" fill="url(#stadiumGlow)" />
+        {[0, 1, 2, 3, 4, 5].map((stripe) => (
+          <rect
+            key={stripe}
+            x={20 + stripe * 46.6}
+            y="24"
+            width="23.3"
+            height="152"
+            fill="#FFFFFF"
+            fillOpacity="0.035"
+          />
+        ))}
+        <g fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="1.6">
+          <rect x="20" y="24" width="280" height="152" rx="2" />
+          <line x1="160" y1="24" x2="160" y2="176" />
+          <circle cx="160" cy="100" r="24" />
+          <rect x="20" y="58" width="42" height="84" />
+          <rect x="258" y="58" width="42" height="84" />
+          <rect x="20" y="80" width="16" height="40" />
+          <rect x="284" y="80" width="16" height="40" />
+        </g>
+        <circle cx="160" cy="100" r="3" fill="#FFFFFF" />
+        {/* Tactical dots */}
+        <g fill="#22D3A6" stroke="#DCFCE7" strokeWidth="1.2">
+          <circle cx="88" cy="70" r="5" />
+          <circle cx="114" cy="128" r="5" />
+          <circle cx="144" cy="96" r="5" />
+        </g>
+        <g fill="#FBBF24" stroke="#FEF3C7" strokeWidth="1.2">
+          <circle cx="212" cy="72" r="5" />
+          <circle cx="188" cy="124" r="5" />
+          <circle cx="236" cy="102" r="5" />
+        </g>
+        <circle cx="172" cy="88" r="5.5" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.5" />
+      </svg>
+    </div>
+  );
+}
 
 function ResilientMediaFrame({
   src,
   alt,
   fallbackLabel,
+  gameId,
   className = '',
 }: {
   src: string;
   alt: string;
   fallbackLabel: string;
+  gameId?: GameId;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
 
   if (failed || !src) {
+    if (gameId === 'football') {
+      return (
+        <div className={className}>
+          <VirtualPitchIllustration />
+        </div>
+      );
+    }
     return (
       <div
         className={`flex items-center justify-center bg-gradient-to-br from-[#0F3F14] via-[#1B2533] to-[#0D131D] text-xs font-semibold text-white/85 ${className}`}
@@ -181,7 +241,7 @@ function AdPlacement({
   const isDark = tone === 'dark';
   const copy = (
     <div
-      className={`overflow-hidden rounded-xl border shadow-[0_4px_18px_-6px_rgba(15,23,42,0.2)] ${
+      className={`overflow-hidden rounded-xl border shadow-[0_2px_12px_-4px_rgba(15,23,42,0.12)] ${
         isDark
           ? 'border-[#24303F] bg-[#111821] text-white'
           : 'border-[#D6DEE8] bg-white text-[#0F172A]'
@@ -194,10 +254,10 @@ function AdPlacement({
           fallbackLabel={slot.headline}
           className={
             layout === 'banner'
-              ? 'h-36 w-full shrink-0 sm:h-auto sm:w-56'
+              ? 'h-32 w-full shrink-0 sm:h-auto sm:w-52'
               : layout === 'showcase'
-                ? 'h-36 w-full object-cover'
-                : 'h-32 w-full object-cover'
+                ? 'h-32 w-full object-cover'
+                : 'h-28 w-full object-cover'
           }
         />
       )}
@@ -212,7 +272,7 @@ function AdPlacement({
         <h3 className="mt-1 font-display text-sm font-extrabold">{slot.headline}</h3>
         {slot.description && (
           <p
-            className={`mt-1.5 text-xs leading-relaxed ${
+            className={`mt-1 text-xs leading-relaxed ${
               isDark ? 'text-[#CBD5E1]' : 'text-[#475569]'
             }`}
           >
@@ -221,7 +281,7 @@ function AdPlacement({
         )}
         {slot.clickUrl ? (
           <span
-            className={`mt-3 inline-flex items-center gap-1 text-xs font-bold ${
+            className={`mt-2.5 inline-flex items-center gap-1 text-xs font-bold ${
               isDark ? 'text-[#34D399]' : 'text-[#159E0D]'
             }`}
           >
@@ -231,7 +291,7 @@ function AdPlacement({
           <button
             type="button"
             onClick={onAction}
-            className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#12850B]"
+            className="mt-2.5 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#159E0D] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#12850B]"
           >
             <span>{actionLabel}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -242,7 +302,7 @@ function AdPlacement({
   );
 
   return (
-    <section aria-label={label} className="space-y-1.5">
+    <section aria-label={label} className="space-y-1">
       <p className="px-1 text-[10px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
         {label}
       </p>
@@ -262,6 +322,8 @@ function AdPlacement({
     </section>
   );
 }
+
+const INLINE_TOPUP_PRESETS = [100, 500, 1000];
 
 export function LobbyView({
   balance,
@@ -293,7 +355,6 @@ export function LobbyView({
     type: 'ok' | 'error';
     text: string;
   } | null>(null);
-  const [quickLaunchGame, setQuickLaunchGame] = useState<GameId>('crash');
 
   const slipRecent = recentActivity.slice(0, 6);
   const recentWithdrawals = withdrawals.slice(0, 3);
@@ -303,6 +364,7 @@ export function LobbyView({
         Boolean(d && typeof d.checkoutRequestId === 'string' && typeof d.status === 'string')
     )
     .slice(0, 2);
+
   const visibleCards =
     categoryFilter === 'all'
       ? GAME_CARDS
@@ -369,12 +431,6 @@ export function LobbyView({
 
   const quickTiles = [
     {
-      label: 'Lobby',
-      tileBg: 'bg-white text-[#159E0D]',
-      Icon: Home,
-      onClick: () => setCategoryFilter('all'),
-    },
-    {
       label: 'Ndege Mtaani',
       tileBg: 'bg-[#E11D48] text-white',
       Icon: Plane,
@@ -399,62 +455,50 @@ export function LobbyView({
       onClick: () => onPlayGame('football'),
     },
     {
-      label: 'All Games',
-      tileBg: 'bg-[#1F2937] text-[#34D399]',
-      Icon: Gamepad2,
-      onClick: () => onPlayGame('crash'),
-    },
-    {
-      label: 'Missions',
+      label:
+        missions.readyToClaimCount > 0
+          ? `Missions (${missions.readyToClaimCount})`
+          : 'Missions',
       tileBg: 'bg-[#111821] text-[#FDE047]',
       Icon: Trophy,
       onClick: () => onNavigate('missions'),
     },
     {
       label: 'Activity',
-      tileBg: 'bg-[#7C3AED] text-white',
+      tileBg: 'bg-[#1E293B] text-white',
       Icon: History,
       onClick: () => onNavigate('activity'),
     },
     {
-      label: 'Rules',
-      tileBg: 'bg-[#0F766E] text-white',
-      Icon: BookOpen,
-      onClick: () => onNavigate('rules'),
-    },
-    {
-      label: 'Safety',
-      tileBg: 'bg-[#374151] text-[#FDE047]',
-      Icon: ShieldCheck,
-      onClick: () => onNavigate('responsible'),
-    },
-    {
       label: 'Admin',
-      tileBg: 'bg-[#111827] text-[#34D399]',
+      tileBg: 'bg-[#0F172A] text-[#34D399]',
       Icon: Lock,
       onClick: () => onNavigate('admin'),
     },
   ];
 
+  const showPartnerShowcase =
+    adSlots.housePromo.enabled || adSlots.brandSlot.enabled;
+
   return (
-    <div className="space-y-6">
-      {/* OdiBets-Style Vivid Green Quick-Tile Strip */}
+    <div className="space-y-5">
+      {/* Focused Quick-Launch Bar */}
       <section
         aria-label="Quick launch shortcuts"
-        className="rounded-xl border-t border-white/25 bg-[#159E0D] [background-image:repeating-linear-gradient(-45deg,rgba(255,255,255,0.035)_0px,rgba(255,255,255,0.035)_6px,transparent_6px,transparent_12px)] px-4 py-3 shadow-[0_4px_14px_-4px_rgba(21,158,13,0.45)]"
+        className="rounded-xl border-t border-white/25 bg-[#159E0D] [background-image:repeating-linear-gradient(-45deg,rgba(255,255,255,0.035)_0px,rgba(255,255,255,0.035)_6px,transparent_6px,transparent_12px)] px-4 py-2.5 shadow-[0_4px_14px_-4px_rgba(21,158,13,0.4)]"
       >
-        <div className="flex items-center gap-3.5 overflow-x-auto pb-0.5">
+        <div className="flex items-center justify-between gap-3 overflow-x-auto pb-0.5">
           {quickTiles.map(({ label, tileBg, Icon, onClick }) => (
             <button
               key={label}
               type="button"
               onClick={onClick}
-              className="group flex flex-col items-center gap-1.5 px-1.5 py-0.5 text-white shrink-0"
+              className="group flex flex-1 min-w-[68px] flex-col items-center gap-1 px-1.5 py-0.5 text-white shrink-0"
             >
               <span
-                className={`flex h-11 w-11 items-center justify-center rounded-xl ring-1 ring-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_2px_6px_rgba(0,0,0,0.2)] transition-transform duration-150 group-hover:-translate-y-0.5 ${tileBg}`}
+                className={`flex h-10 w-10 items-center justify-center rounded-xl ring-1 ring-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_2px_6px_rgba(0,0,0,0.2)] transition-transform duration-150 group-hover:-translate-y-0.5 ${tileBg}`}
               >
-                <Icon className="h-5 w-5" aria-hidden="true" />
+                <Icon className="h-4.5 w-4.5" aria-hidden="true" />
               </span>
               <span className="text-[11px] font-bold tracking-tight text-white whitespace-nowrap">
                 {label}
@@ -473,57 +517,17 @@ export function LobbyView({
         onAction={() => onPlayGame('crash')}
       />
 
-      {/* 3-Column OdiBets Kenyan Desktop Lobby */}
+      {/* 3-Column Kenyan Lobby Layout */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:gap-6 items-start">
         {/* Left Rail */}
         <aside
           aria-label="Games and navigation directory"
           className="hidden lg:block lg:col-span-3 space-y-5"
         >
-          <div className="grid grid-cols-2 gap-2.5">
-            {GAME_CARDS.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => onPlayGame(card.id)}
-                className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-[#D4DCE6] bg-[#111827] text-left shadow-xs"
-              >
-                <ResilientMediaFrame
-                  src={card.image}
-                  alt={card.alt}
-                  fallbackLabel={card.title}
-                  className="h-full w-full transition-transform duration-200 group-hover:scale-105"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"
-                />
-                <span className="absolute bottom-2 left-2.5 right-2 font-display text-xs font-extrabold text-white truncate">
-                  {card.title}
-                </span>
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => onNavigate('admin')}
-              className="group relative flex aspect-[4/3] flex-col justify-between overflow-hidden rounded-xl border border-[#D4DCE6] bg-gradient-to-br from-[#373D47] to-[#1F242D] p-3 text-left shadow-xs hover:border-[#159E0D]"
-            >
-              <Trophy className="h-5 w-5 text-[#F5A623]" aria-hidden="true" />
-              <div>
-                <span className="block font-display text-xs font-extrabold text-white">
-                  Admin Console
-                </span>
-                <span className="block text-[10px] text-white/75">
-                  Profit & Queue
-                </span>
-              </div>
-            </button>
-          </div>
-
           <div className="overflow-hidden rounded-xl border border-[#D6DEE8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_20px_-6px_rgba(15,23,42,0.07)]">
             <div className="border-t-2 border-[#159E0D] bg-[#1E2530] px-4 py-2.5 text-white">
               <h2 className="font-display text-sm font-bold tracking-tight">
-                Instant Demo Games
+                Instant Games
               </h2>
             </div>
             <div className="divide-y divide-[#EDF0F4]">
@@ -533,7 +537,7 @@ export function LobbyView({
                 className="flex w-full items-center justify-between px-4 py-3 text-left text-sm text-[#111827] hover:bg-[#F4FBF4] transition-colors"
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <Plane className="h-4 w-4 text-[#159E0D]" aria-hidden="true" />
+                  <Plane className="h-4 w-4 text-[#E11D48]" aria-hidden="true" />
                   <span className="font-semibold">Ndege Mtaani</span>
                 </span>
                 <span className="font-mono-tabular text-xs font-bold text-[#159E0D]">
@@ -547,7 +551,7 @@ export function LobbyView({
               >
                 <span className="inline-flex items-center gap-2.5">
                   <Disc className="h-4 w-4 text-[#D97706]" aria-hidden="true" />
-                  <span className="font-semibold">Spin & Win</span>
+                  <span className="font-semibold">Spin &amp; Win</span>
                 </span>
                 <span className="font-mono-tabular text-xs font-bold text-[#D97706]">
                   10×
@@ -585,7 +589,7 @@ export function LobbyView({
           <div className="overflow-hidden rounded-xl border border-[#D6DEE8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_20px_-6px_rgba(15,23,42,0.07)]">
             <div className="border-t-2 border-[#F5A623] bg-[#1E2530] px-4 py-2.5 text-white">
               <h2 className="font-display text-sm font-bold tracking-tight">
-                Platform & Controls
+                Platform &amp; Safety
               </h2>
             </div>
             <div className="divide-y divide-[#EDF0F4]">
@@ -611,7 +615,7 @@ export function LobbyView({
               >
                 <span className="inline-flex items-center gap-2.5">
                   <History className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
-                  <span>Activity & Ledger</span>
+                  <span>Activity &amp; Ledger</span>
                 </span>
                 <span className="font-mono-tabular text-xs font-bold text-[#111827]">
                   {roundsPlayed}
@@ -680,7 +684,7 @@ export function LobbyView({
 
         {/* Center Stage */}
         <div className="lg:col-span-6 space-y-5">
-          <section className="relative overflow-hidden rounded-xl border border-[#24303F] bg-[#0B1218] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.45)] min-h-[250px]">
+          <section className="relative overflow-hidden rounded-xl border border-[#24303F] bg-[#0B1218] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.45)] min-h-[240px]">
             <div
               aria-hidden="true"
               className="relative z-20 h-[2px] w-full bg-gradient-to-r from-[#159E0D] via-[#FDE047] to-[#DC2626]"
@@ -693,18 +697,18 @@ export function LobbyView({
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-r from-[#070E14]/96 via-[#0A131A]/85 to-[#070E14]/35"
+              className="absolute inset-0 bg-gradient-to-r from-[#070E14]/96 via-[#0A131A]/85 to-[#070E14]/40"
             />
 
             <div className="relative z-10 flex flex-col justify-between p-5 sm:p-7 max-w-xl space-y-4">
               <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-3.5">
+                <div className="flex flex-wrap items-center gap-3">
                   <img
                     src="/assets/aistudio/Bet_Mtaani_Crown_Kickoff_Logo_67fafed5.webp"
                     alt="Bet Mtaani Logo"
-                    className="h-12 w-auto object-contain mix-blend-lighten"
+                    className="h-11 w-auto object-contain mix-blend-lighten"
                   />
-                  <span aria-hidden="true" className="h-6 w-px bg-white/20" />
+                  <span aria-hidden="true" className="h-5 w-px bg-white/20" />
                   <p className="text-xs font-bold tracking-wide text-[#FDE047] uppercase">
                     Karibu Nairobi · Virtual Ksh
                   </p>
@@ -713,8 +717,8 @@ export function LobbyView({
                   Play from {MIN_DEMO_STAKE} Ksh with live server settlement.
                 </h1>
                 <p className="text-sm leading-relaxed text-[#E2E8F0]">
-                  Launch Ndege Mtaani, spin the brushed-brass wheel, or draw Lucky Lotto
-                  numbers with virtual Ksh. Zero cash risk.
+                  Launch Ndege Mtaani, spin the brushed-brass wheel, draw Lucky Lotto,
+                  or track 60-second virtual football with zero cash risk.
                 </p>
               </div>
 
@@ -729,10 +733,10 @@ export function LobbyView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate('admin')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-[#111821]/80 px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1E293B] min-h-[42px]"
+                  onClick={() => onOpenCashier('deposit')}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-[#111821]/85 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-[#34D399] hover:bg-[#1E293B] min-h-[42px]"
                 >
-                  <span>Admin Console</span>
+                  <span>M-Pesa Cashier</span>
                 </button>
                 <span className="font-mono-tabular text-[11px] font-semibold text-[#94A3B8]">
                   Min 10 Ksh · Max 50.00×
@@ -770,7 +774,7 @@ export function LobbyView({
                   { id: 'crash', label: 'Ndege Mtaani · 50×' },
                   { id: 'wheel', label: 'Spin & Win · 10×' },
                   { id: 'lotto', label: 'Lucky Lotto · 10K' },
-                  { id: 'football', label: 'Virtual Football · 60 sec' },
+                  { id: 'football', label: 'Virtual Football · 60s' },
                 ] as { id: 'all' | GameId; label: string }[]
               ).map((tab) => {
                 const isActive = categoryFilter === tab.id;
@@ -779,7 +783,7 @@ export function LobbyView({
                     key={tab.id}
                     type="button"
                     onClick={() => setCategoryFilter(tab.id)}
-                    className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[34px] ${
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[36px] ${
                       isActive
                         ? 'bg-[#111821] text-white shadow-xs'
                         : 'bg-[#EEF1F5] text-[#374151] hover:bg-[#E2E7EE]'
@@ -795,7 +799,7 @@ export function LobbyView({
               className={`grid gap-4 ${
                 visibleCards.length === 1
                   ? 'grid-cols-1'
-                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                  : 'grid-cols-1 sm:grid-cols-2'
               }`}
             >
               {visibleCards.map((card) => {
@@ -804,7 +808,9 @@ export function LobbyView({
                     ? 'bg-[#E11D48]'
                     : card.id === 'wheel'
                       ? 'bg-[#F59E0B]'
-                      : 'bg-[#0284C7]';
+                      : card.id === 'lotto'
+                        ? 'bg-[#0284C7]'
+                        : 'bg-[#159E0D]';
                 return (
                   <article
                     key={card.id}
@@ -812,23 +818,24 @@ export function LobbyView({
                   >
                     <div>
                       <div className={`h-[3px] w-full ${accentLine}`} />
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#111827]">
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#111827]">
                         <ResilientMediaFrame
                           src={card.image}
                           alt={card.alt}
                           fallbackLabel={card.title}
-                          className="h-full w-full transition-transform duration-300 group-hover:scale-[1.04]"
+                          gameId={card.id}
+                          className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
                         />
                         <div
                           aria-hidden="true"
-                          className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"
+                          className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent"
                         />
-                        <span className="absolute bottom-2.5 right-2.5 font-mono-tabular text-xs font-extrabold text-[#FDE047] drop-shadow">
+                        <span className="absolute bottom-2.5 right-3 font-mono-tabular text-xs font-extrabold text-[#FDE047] drop-shadow">
                           {card.highlight}
                         </span>
                       </div>
 
-                      <div className="p-3.5">
+                      <div className="p-4">
                         <h3 className="font-display text-base font-bold text-[#0F172A]">
                           {card.title}
                         </h3>
@@ -841,7 +848,7 @@ export function LobbyView({
                       </div>
                     </div>
 
-                    <div className="px-3.5 pb-3.5">
+                    <div className="px-4 pb-4">
                       <button
                         type="button"
                         onClick={() => onPlayGame(card.id)}
@@ -878,7 +885,7 @@ export function LobbyView({
                   id="lobby-missions-heading"
                   className="font-display text-sm font-bold text-[#0F172A]"
                 >
-                  Daily Missions & Streak
+                  Daily Missions &amp; Streak
                 </h2>
                 <span className="font-mono-tabular text-[11px] font-bold text-[#159E0D]">
                   {missions.loginStreak}d Streak
@@ -896,10 +903,11 @@ export function LobbyView({
 
             <div className="divide-y divide-[#EDF0F4]">
               {missions.missions
-                .filter((m) =>
-                  m.id === 'daily_checkin' ||
-                  m.id === 'play_crash_5' ||
-                  m.id === 'streak_3_days'
+                .filter(
+                  (m) =>
+                    m.id === 'daily_checkin' ||
+                    m.id === 'play_crash_5' ||
+                    m.id === 'streak_3_days'
                 )
                 .map((m) => {
                   const pct = Math.min(100, Math.round((m.progress / m.target) * 100));
@@ -953,7 +961,7 @@ export function LobbyView({
                                 setClaimingMissionId(null);
                               }
                             }}
-                            className="rounded-lg bg-[#159E0D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#12850B] disabled:opacity-50 min-h-[34px]"
+                            className="rounded-lg bg-[#159E0D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#12850B] disabled:opacity-50 min-h-[36px]"
                           >
                             {claimingMissionId === m.id ? 'Claiming...' : `Claim +${m.reward}`}
                           </button>
@@ -961,7 +969,7 @@ export function LobbyView({
                           <button
                             type="button"
                             onClick={() => onPlayGame(m.targetGame!)}
-                            className="rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#0F172A] hover:border-[#159E0D] min-h-[34px]"
+                            className="rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#0F172A] hover:border-[#159E0D] min-h-[36px]"
                           >
                             Play
                           </button>
@@ -969,7 +977,7 @@ export function LobbyView({
                           <button
                             type="button"
                             onClick={() => onNavigate('missions')}
-                            className="rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#475569] hover:border-[#159E0D] min-h-[34px]"
+                            className="rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#475569] hover:border-[#159E0D] min-h-[36px]"
                           >
                             Details
                           </button>
@@ -980,52 +988,9 @@ export function LobbyView({
                 })}
             </div>
           </section>
-
-          <div className="flex items-center gap-2 overflow-x-auto rounded-xl border border-[#E2E7EE] bg-white px-4 py-3 shadow-xs">
-            <button
-              type="button"
-              onClick={() => onPlayGame('crash')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#F1F3F6] px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#E2E7EE] whitespace-nowrap shrink-0"
-            >
-              <Plane className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
-              <span>Ndege Mtaani</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onPlayGame('wheel')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#F1F3F6] px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#E2E7EE] whitespace-nowrap shrink-0"
-            >
-              <Disc className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
-              <span>Spin Wheel</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onPlayGame('lotto')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#F1F3F6] px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#E2E7EE] whitespace-nowrap shrink-0"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[#0284C7]" aria-hidden="true" />
-              <span>Lucky Lotto</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('activity')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#F1F3F6] px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#E2E7EE] whitespace-nowrap shrink-0"
-            >
-              <History className="h-3.5 w-3.5 text-[#4B5563]" aria-hidden="true" />
-              <span>Session Ledger</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('admin')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#F1F3F6] px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#E2E7EE] whitespace-nowrap shrink-0"
-            >
-              <Lock className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
-              <span>Admin Console</span>
-            </button>
-          </div>
         </div>
 
-        {/* Right Rail: OdiBets-Style Play Slip + Simulated Ksh Top-Up & Withdrawal */}
+        {/* Right Rail: Play Slip + Express M-Pesa Cashier */}
         <aside
           aria-label="Demo wallet, simulated cashier, and recent slip"
           className="lg:col-span-3 space-y-5"
@@ -1037,7 +1002,7 @@ export function LobbyView({
                   {roundsPlayed}
                 </span>
                 <h2 className="font-display text-sm font-bold tracking-tight">
-                  Demo Play Slip
+                  Wallet &amp; Slip
                 </h2>
               </div>
               <button
@@ -1045,7 +1010,7 @@ export function LobbyView({
                 onClick={() => onNavigate('activity')}
                 className="text-xs font-semibold text-white/95 hover:text-white hover:underline whitespace-nowrap"
               >
-                My History
+                Full Ledger
               </button>
             </div>
 
@@ -1059,7 +1024,7 @@ export function LobbyView({
                     : 'text-white/85 hover:text-white'
                 }`}
               >
-                Demo Wallet
+                M-Pesa Cashier
               </button>
               <button
                 type="button"
@@ -1077,16 +1042,27 @@ export function LobbyView({
             <div className="p-4 space-y-4">
               {slipTab === 'wallet' ? (
                 <>
-                  <div className="border-b border-dashed border-[#CBD5E1] pb-3.5">
-                    <p className="text-[11px] font-semibold tracking-wide text-[#64748B] uppercase">
-                      Available Demo Balance
-                    </p>
-                    <p className="mt-1 font-mono-tabular text-[26px] leading-tight font-extrabold text-[#0F172A]">
-                      {balance.toLocaleString()}{' '}
-                      <span className="text-xs font-bold text-[#159E0D]">
-                        Ksh
-                      </span>
-                    </p>
+                  <div className="flex items-end justify-between border-b border-dashed border-[#CBD5E1] pb-3.5">
+                    <div>
+                      <p className="text-[11px] font-semibold tracking-wide text-[#64748B] uppercase">
+                        Available Balance
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-[26px] leading-tight font-extrabold text-[#0F172A]">
+                        {balance.toLocaleString()}{' '}
+                        <span className="text-xs font-bold text-[#159E0D]">
+                          Ksh
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onOpenResetModal}
+                      title="Reset wallet balance"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-bold text-[#475569] hover:border-[#159E0D] hover:text-[#159E0D] min-h-[34px]"
+                    >
+                      <RotateCcw className="h-3 w-3 text-[#159E0D]" aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
                   </div>
 
                   {/* M-Pesa Express Cashier */}
@@ -1110,9 +1086,7 @@ export function LobbyView({
                         }
                         className="text-[11px] font-bold text-[#159E0D] hover:underline whitespace-nowrap"
                       >
-                        {cashierMode === 'topup'
-                          ? 'Open Deposit Modal'
-                          : 'Open Withdraw Modal'}
+                        Full Cashier
                       </button>
                     </div>
 
@@ -1130,7 +1104,7 @@ export function LobbyView({
                         }`}
                       >
                         <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{mpesaStatus.stkConfigured ? 'STK Deposit' : 'Top-Up'}</span>
+                        <span>{mpesaStatus.stkConfigured ? 'Deposit' : 'Top-Up'}</span>
                       </button>
                       <button
                         type="button"
@@ -1149,12 +1123,6 @@ export function LobbyView({
                       </button>
                     </div>
 
-                    <p className="text-[11px] leading-snug text-[#6B7280]">
-                      {mpesaStatus.stkConfigured
-                        ? `Daraja ${mpesaStatus.environment} connected — sends real M-Pesa STK prompt to handset.`
-                        : 'Set MPESA_* Daraja secrets on server for live STK prompts, or use offline test credit.'}
-                    </p>
-
                     {cashierMode === 'topup' ? (
                       <form onSubmit={handleTopUpSubmit} className="space-y-2.5">
                         <div>
@@ -1162,7 +1130,7 @@ export function LobbyView({
                             htmlFor="sim-topup-phone"
                             className="block text-[11px] font-semibold text-[#374151]"
                           >
-                            Safaricom Number (07xx / 2547xx)
+                            Safaricom Number
                           </label>
                           <input
                             id="sim-topup-phone"
@@ -1170,20 +1138,22 @@ export function LobbyView({
                             value={phoneRefInput}
                             onChange={(e) => setPhoneRefInput(e.target.value)}
                             placeholder="0712345678"
-                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-semibold text-[#111827]"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-semibold text-[#111827] focus:border-[#159E0D] focus:outline-none"
                           />
                         </div>
                         <div>
-                          <label
-                            htmlFor="sim-topup-amount"
-                            className="block text-[11px] font-semibold text-[#374151]"
-                          >
-                            Amount (Min{' '}
-                            {mpesaStatus.stkConfigured
-                              ? MIN_MPESA_DEPOSIT
-                              : MIN_SIMULATED_TOPUP}{' '}
-                            Ksh)
-                          </label>
+                          <div className="flex items-center justify-between">
+                            <label
+                              htmlFor="sim-topup-amount"
+                              className="block text-[11px] font-semibold text-[#374151]"
+                            >
+                              Amount (Min{' '}
+                              {mpesaStatus.stkConfigured
+                                ? MIN_MPESA_DEPOSIT
+                                : MIN_SIMULATED_TOPUP}{' '}
+                              Ksh)
+                            </label>
+                          </div>
                           <input
                             id="sim-topup-amount"
                             type="number"
@@ -1196,13 +1166,29 @@ export function LobbyView({
                             step={1}
                             value={topUpInput}
                             onChange={(e) => setTopUpInput(e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-bold text-[#111827]"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-bold text-[#111827] focus:border-[#159E0D] focus:outline-none"
                           />
+                          <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                            {INLINE_TOPUP_PRESETS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setTopUpInput(String(preset))}
+                                className={`rounded-md border py-1 font-mono-tabular text-[11px] font-bold transition-colors ${
+                                  Number(topUpInput) === preset
+                                    ? 'border-[#159E0D] bg-[#F0FDF4] text-[#159E0D]'
+                                    : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
+                                }`}
+                              >
+                                +{preset}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                         <button
                           type="submit"
                           disabled={cashierBusy}
-                          className="w-full rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white hover:bg-[#12850B] disabled:opacity-50 min-h-[38px]"
+                          className="w-full rounded-lg bg-[#159E0D] px-3 py-2 text-xs font-bold text-white hover:bg-[#12850B] disabled:opacity-50 min-h-[40px]"
                         >
                           {cashierBusy
                             ? 'Sending...'
@@ -1226,7 +1212,7 @@ export function LobbyView({
                             value={phoneRefInput}
                             onChange={(e) => setPhoneRefInput(e.target.value)}
                             placeholder="0712345678"
-                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-semibold text-[#111827]"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-semibold text-[#111827] focus:border-[#159E0D] focus:outline-none"
                           />
                         </div>
                         <div>
@@ -1243,13 +1229,13 @@ export function LobbyView({
                             step={1}
                             value={withdrawAmountInput}
                             onChange={(e) => setWithdrawAmountInput(e.target.value)}
-                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-bold text-[#111827]"
+                            className="mt-1 w-full rounded-lg border border-[#D1D8E2] bg-white px-2.5 py-2 font-mono-tabular text-xs font-bold text-[#111827] focus:border-[#159E0D] focus:outline-none"
                           />
                         </div>
                         <button
                           type="submit"
                           disabled={cashierBusy || balance < MIN_SIMULATED_WITHDRAWAL}
-                          className="w-full rounded-lg bg-[#373D47] px-3 py-2 text-xs font-bold text-white hover:bg-[#1F242D] disabled:opacity-50 min-h-[38px]"
+                          className="w-full rounded-lg bg-[#373D47] px-3 py-2 text-xs font-bold text-white hover:bg-[#1F242D] disabled:opacity-50 min-h-[40px]"
                         >
                           {cashierBusy ? 'Submitting...' : 'Request M-Pesa Payout'}
                         </button>
@@ -1271,7 +1257,7 @@ export function LobbyView({
                     {latestMpesaDeposits.length > 0 && (
                       <div className="border-t border-[#E2E7EE] pt-2 space-y-1">
                         <p className="text-[11px] font-semibold text-[#4B5563]">
-                          Recent M-Pesa STK Deposits
+                          Recent STK Deposits
                         </p>
                         {latestMpesaDeposits.map((dep) => (
                           <div
@@ -1326,43 +1312,6 @@ export function LobbyView({
                         ))}
                       </div>
                     )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={onOpenResetModal}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#D1D8E2] bg-white px-3.5 py-2.5 text-xs font-bold text-[#374151] hover:border-[#159E0D] hover:text-[#159E0D] min-h-[40px]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
-                    <span>Reset Ksh Wallet</span>
-                  </button>
-
-                  <div className="border-t border-[#EDF0F4] pt-3.5 space-y-2.5">
-                    <label
-                      htmlFor="quick-launch-select"
-                      className="block text-xs font-semibold text-[#374151]"
-                    >
-                      Quick Demo Launcher
-                    </label>
-                    <select
-                      id="quick-launch-select"
-                      value={quickLaunchGame}
-                      onChange={(e) => setQuickLaunchGame(e.target.value as GameId)}
-                      className="w-full rounded-lg border border-[#D1D8E2] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#111827] focus:border-[#159E0D] focus:outline-none min-h-[40px]"
-                    >
-                      <option value="crash">Ndege Mtaani · Flight Multiplier</option>
-                      <option value="wheel">Spin & Win · Prize Wheel</option>
-                      <option value="lotto">Lucky Lotto · 5-of-30 Draw</option>
-                      <option value="football">Virtual Football · 60-Second Match</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => onPlayGame(quickLaunchGame)}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#159E0D] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#12850B] min-h-[42px]"
-                    >
-                      <span>Launch Selected Game</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
                   </div>
                 </>
               ) : (
@@ -1436,31 +1385,33 @@ export function LobbyView({
         </aside>
       </div>
 
-      {/* Bottom Pre-Footer Dual Partner & Promo Advert Showcase */}
-      <section aria-label="Partner and promo advert showcase" className="space-y-3 pt-2">
-        <div className="flex items-center justify-between px-1 text-[11px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
-          <span>Partner & Promo Showcase</span>
-          <span>580×140 Dual Slots</span>
-        </div>
+      {/* Bottom Pre-Footer Dual Partner & Promo Showcase (hidden automatically when both slots disabled) */}
+      {showPartnerShowcase && (
+        <section aria-label="Partner and promo advert showcase" className="space-y-3 pt-2">
+          <div className="flex items-center justify-between px-1 text-[11px] font-semibold tracking-[0.06em] text-[#64748B] uppercase">
+            <span>Partner &amp; Promo Showcase</span>
+            <span>Featured Placements</span>
+          </div>
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <AdPlacement
-            slot={adSlots.housePromo}
-            label="House flight promo · 580×140"
-            tone="dark"
-            layout="showcase"
-            actionLabel="Fly Ndege Mtaani"
-            onAction={() => onPlayGame('crash')}
-          />
-          <AdPlacement
-            slot={adSlots.brandSlot}
-            label="Kenyan brand partner · 580×140"
-            layout="showcase"
-            actionLabel="Open Admin Console"
-            onAction={() => onNavigate('admin')}
-          />
-        </div>
-      </section>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <AdPlacement
+              slot={adSlots.housePromo}
+              label="House flight promo · 580×140"
+              tone="dark"
+              layout="showcase"
+              actionLabel="Fly Ndege Mtaani"
+              onAction={() => onPlayGame('crash')}
+            />
+            <AdPlacement
+              slot={adSlots.brandSlot}
+              label="Kenyan brand partner · 580×140"
+              layout="showcase"
+              actionLabel="Open Admin Console"
+              onAction={() => onNavigate('admin')}
+            />
+          </div>
+        </section>
+      )}
     </div>
   );
 }

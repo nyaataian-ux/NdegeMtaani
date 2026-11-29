@@ -63,6 +63,170 @@
     0 8px 20px -6px rgba(15, 23, 42, 0.07);
 }
 
+/* Tactile arcade & sportsbook bet-initiation buttons */
+.spinx-cta-primary {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #1DC914 0%, #159E0D 52%, #108409 100%);
+  color: #FFFFFF;
+  border: 1px solid #12890B;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 4px 0 #0A5E05,
+    0 10px 22px -6px rgba(21, 158, 13, 0.48);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.spinx-cta-primary::after,
+.spinx-cta-gold::after,
+.spinx-cta-odd::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 100%
+  );
+  transform: translateX(-160%);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.spinx-cta-primary:not(:disabled):hover::after,
+.spinx-cta-gold:not(:disabled):hover::after,
+.spinx-cta-odd:not(:disabled):hover::after {
+  transform: translateX(300%);
+}
+
+.spinx-cta-primary:not(:disabled):hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 5px 0 #0A5E05,
+    0 14px 26px -6px rgba(21, 158, 13, 0.56);
+}
+
+.spinx-cta-primary:not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 0 #0A5E05,
+    0 4px 10px -4px rgba(21, 158, 13, 0.4);
+}
+
+.spinx-cta-primary:disabled {
+  box-shadow: none;
+  filter: saturate(0.65);
+}
+
+.spinx-cta-gold {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #FCD34D 0%, #F59E0B 55%, #D97706 100%);
+  color: #111827;
+  border: 1px solid #D97706;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 4px 0 #92400E,
+    0 12px 26px -6px rgba(245, 158, 11, 0.55);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.spinx-cta-gold:not(:disabled):hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 5px 0 #92400E,
+    0 14px 28px -6px rgba(245, 158, 11, 0.65);
+}
+
+.spinx-cta-gold:not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 2px 0 #92400E,
+    0 5px 12px -4px rgba(245, 158, 11, 0.42);
+}
+
+.spinx-cta-secondary {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F0FDF4 100%);
+  color: #12850B;
+  border: 1.5px solid #159E0D;
+  box-shadow: 0 3px 0 #86EFAC;
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.spinx-cta-secondary:not(:disabled):hover {
+  background: #159E0D;
+  color: #FFFFFF;
+  box-shadow: 0 3px 0 #0A5E05;
+}
+
+.spinx-cta-secondary:not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #0A5E05;
+}
+
+.spinx-cta-secondary:disabled {
+  box-shadow: none;
+}
+
+.spinx-cta-odd {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #12311E 0%, #0A1E12 100%);
+  color: #FFFFFF;
+  border: 1.5px solid #16A34A;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 3px 0 #05120A,
+    0 8px 16px -6px rgba(21, 158, 13, 0.32);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.spinx-cta-odd:not(:disabled):hover {
+  background: linear-gradient(180deg, #1BC113 0%, #159E0D 100%);
+  border-color: #22C55E;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 0 #0A5E05,
+    0 12px 20px -6px rgba(21, 158, 13, 0.5);
+}
+
+.spinx-cta-odd:not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 1px 0 #0A5E05;
+}
+
+.spinx-cta-odd:disabled {
+  box-shadow: none;
+  background: #F1F5F9;
+  border-color: #CBD5E1;
+  color: #64748B;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

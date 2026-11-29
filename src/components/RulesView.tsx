@@ -19,7 +19,7 @@ export function RulesView({ config, onPlayGame }: RulesViewProps) {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         {/* Spin & Win */}
         <section className="flex flex-col justify-between rounded-xl border border-[#E2E7EE] bg-white p-6 shadow-xs">
           <div className="space-y-4">

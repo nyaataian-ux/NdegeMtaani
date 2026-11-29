@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BellOff, Volume2, VolumeX, HandCoins, Play, RotateCw, Sparkles } from 'lucide-react';
+import { BellOff, Volume2, VolumeX } from 'lucide-react';
 import {
   fetchAppState,
   fetchMpesaStkStatus,
@@ -100,7 +100,6 @@ export default function App() {
   const [cashierModalMode, setCashierModalMode] = useState<CashierModalMode | null>(null);
   const [isWheelBusy, setIsWheelBusy] = useState(false);
   const [isCrashBusy, setIsCrashBusy] = useState(false);
-  const [isCrashActive, setIsCrashActive] = useState(false);
   const [showBreakReminder, setShowBreakReminder] = useState(false);
 
   // Per-game stake state (persists when switching games)
@@ -223,10 +222,6 @@ export default function App() {
     []
   );
 
-  const handleWheelSpin = useCallback(() => {
-    void handlePlayWheelRound(currentStake);
-  }, [currentStake, handlePlayWheelRound]);
-
   const handleStartCrashRound = useCallback(
     async (
       stake: number,
@@ -248,10 +243,6 @@ export default function App() {
     },
     []
   );
-
-  const handleCrashStart = useCallback(() => {
-    void handleStartCrashRound(currentStake, null);
-  }, [currentStake, handleStartCrashRound]);
 
   const handleTickCrashRound = useCallback(async (): Promise<
     | { ok: true; round: PublicCrashRound | null; settled: boolean }
@@ -281,9 +272,14 @@ export default function App() {
       if (res.missions) setMissions(res.missions);
       return { ok: true, round: res.round };
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Cash-out failed.';
+      if (/no active/i.test(message)) {
+        setActiveCrash(null);
+        setIsCrashBusy(false);
+      }
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Cash-out failed.',
+        error: message,
       };
     }
   }, []);
@@ -308,11 +304,6 @@ export default function App() {
     },
     []
   );
-
-  const handleLottoDraw = useCallback(() => {
-    // This will be called from the LottoGame component with selected numbers
-    // The action bar just triggers the draw - the component handles the numbers
-  }, []);
 
   const handleClaimMission = useCallback(
     async (
@@ -572,8 +563,16 @@ export default function App() {
         onOpenCashier={(mode) => setCashierModalMode(mode)}
       />
 
-      <main className="mx-auto w-full max-w-[1220px] flex-1 space-y-6 px-5 py-6 sm:px-8 sm:py-8 lg:px-10">
-        <ResponsiblePlayNotice compact onNavigate={handleNavigate} />
+      <main
+        className={`mx-auto w-full max-w-[1220px] flex-1 ${
+          activeRoute === 'games'
+            ? 'space-y-2.5 sm:space-y-5 px-2.5 py-2.5 sm:px-8 sm:py-6 lg:px-10'
+            : 'space-y-6 px-5 py-6 sm:px-8 sm:py-8 lg:px-10'
+        }`}
+      >
+        <div className={activeRoute === 'games' ? 'hidden sm:block' : ''}>
+          <ResponsiblePlayNotice compact onNavigate={handleNavigate} />
+        </div>
 
         {showBreakReminder && (
           <div
@@ -665,30 +664,33 @@ export default function App() {
 
         {activeRoute === 'games' && serverLoaded && (
           <>
-            <div className="space-y-5 pb-28 sm:pb-32 lg:pb-24">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <GameTabs
-                  activeGame={activeGame}
-                  onSelectGame={setActiveGame}
-                  disabled={isGameBusy}
-                />
-
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updatePrefs({ soundEnabled: !prefs.soundEnabled })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E7EE] bg-white px-3.5 py-2 text-xs font-semibold text-[#374151] shadow-xs hover:border-[#159E0D] hover:text-[#159E0D] min-h-[40px] whitespace-nowrap"
-                  >
-                    {prefs.soundEnabled ? (
-                      <Volume2 className="h-3.5 w-3.5 text-[#159E0D]" aria-hidden="true" />
-                    ) : (
-                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>Sound: {prefs.soundEnabled ? 'On' : 'Off'}</span>
-                  </button>
+            <div className="space-y-3 sm:space-y-5 pb-20 md:pb-24">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <GameTabs
+                    activeGame={activeGame}
+                    onSelectGame={setActiveGame}
+                    disabled={isGameBusy}
+                  />
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePrefs({ soundEnabled: !prefs.soundEnabled })
+                  }
+                  aria-label={`Sound ${prefs.soundEnabled ? 'On' : 'Off'}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6DEE8] bg-white px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-[#374151] shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-[#159E0D] hover:text-[#159E0D] min-h-[44px] whitespace-nowrap shrink-0"
+                >
+                  {prefs.soundEnabled ? (
+                    <Volume2 className="h-4 w-4 text-[#159E0D]" aria-hidden="true" />
+                  ) : (
+                    <VolumeX className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">
+                    Sound: {prefs.soundEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
               </div>
 
               {activeGame === 'wheel' && (
@@ -699,6 +701,10 @@ export default function App() {
                   pausedForBreak={prefs.pausedForBreak}
                   reducedMotion={reducedMotion}
                   soundEnabled={prefs.soundEnabled}
+                  externalStake={gameStakes.wheel}
+                  onExternalStakeChange={(s) =>
+                    setGameStakes((prev) => ({ ...prev, wheel: s }))
+                  }
                   onPlayWheelRound={handlePlayWheelRound}
                   onNavigate={handleNavigate}
                   onSpinStateChange={setIsWheelBusy}
@@ -713,13 +719,16 @@ export default function App() {
                   pausedForBreak={prefs.pausedForBreak}
                   reducedMotion={reducedMotion}
                   soundEnabled={prefs.soundEnabled}
+                  externalStake={gameStakes.crash}
+                  onExternalStakeChange={(s) =>
+                    setGameStakes((prev) => ({ ...prev, crash: s }))
+                  }
                   onStartCrashRound={handleStartCrashRound}
                   onTickCrashRound={handleTickCrashRound}
                   onCashoutCrashRound={handleCashoutCrashRound}
                   onNavigate={handleNavigate}
                   onActiveStateChange={(active) => {
                     setIsCrashBusy(active);
-                    setIsCrashActive(active);
                   }}
                 />
               )}
@@ -729,6 +738,7 @@ export default function App() {
                   balance={wallet.balance}
                   entryCost={config.lottoEntryCost}
                   rewardTable={config.lottoRewardTable}
+                  recentRounds={wallet.activity.filter((a) => a.game === 'lotto')}
                   pausedForBreak={prefs.pausedForBreak}
                   reducedMotion={reducedMotion}
                   soundEnabled={prefs.soundEnabled}
@@ -743,65 +753,22 @@ export default function App() {
                   config={config.football}
                   pausedForBreak={prefs.pausedForBreak}
                   onWalletChange={setWallet}
+                  externalStake={gameStakes.football}
+                  onExternalStakeChange={(s) =>
+                    setGameStakes((prev) => ({ ...prev, football: s }))
+                  }
                 />
               )}
             </div>
 
-            {/* Sticky Game Action Bar - Near-the-action controls */}
             <GameActionBar
               activeGame={activeGame}
               balance={wallet.balance}
               stake={currentStake}
+              disabled={isGameBusy || prefs.pausedForBreak}
               onStakeChange={setCurrentStake}
               onGameChange={setActiveGame}
-              onPrimaryAction={
-                activeGame === 'wheel'
-                  ? handleWheelSpin
-                  : activeGame === 'crash'
-                  ? (isCrashActive ? handleCashoutCrashRound : handleCrashStart)
-                  : activeGame === 'lotto'
-                  ? () => {} // LottoGame handles its own draw with selected numbers
-                  : undefined
-              }
-              primaryActionLabel={
-                activeGame === 'wheel'
-                  ? isWheelBusy
-                    ? 'Spinning...'
-                    : 'Spin Wheel'
-                  : activeGame === 'crash'
-                  ? isCrashActive
-                    ? 'Cash Out'
-                    : 'Start Flight'
-                  : activeGame === 'lotto'
-                  ? 'Run Draw'
-                  : 'Play'
-              }
-              primaryActionDisabled={
-                activeGame === 'wheel'
-                  ? isWheelBusy || wallet.balance < MIN_DEMO_STAKE
-                  : activeGame === 'crash'
-                  ? isCrashActive
-                    ? false
-                    : wallet.balance < MIN_DEMO_STAKE
-                  : activeGame === 'lotto'
-                  ? false // Handled by LottoGame internally
-                  : true
-              }
-              primaryActionIcon={
-                activeGame === 'wheel'
-                  ? <RotateCw className="h-5 w-5" aria-hidden="true" />
-                  : activeGame === 'crash'
-                  ? isCrashActive
-                    ? <HandCoins className="h-5 w-5" aria-hidden="true" />
-                    : <Play className="h-5 w-5" aria-hidden="true" />
-                  : activeGame === 'lotto'
-                  ? <Sparkles className="h-5 w-5" aria-hidden="true" />
-                  : <Gamepad2 className="h-5 w-5" aria-hidden="true" />
-              }
-              isSpinning={isWheelBusy}
-              pausedForBreak={prefs.pausedForBreak}
-              reducedMotionOverride={prefs.reducedMotionOverride}
-              onNavigate={handleNavigate}
+              onOpenDeposit={() => setCashierModalMode('deposit')}
             />
           </>
         )}
@@ -856,7 +823,11 @@ export default function App() {
       </main>
 
       <Footer onNavigate={handleNavigate} />
-      <MobileBottomNav activeRoute={activeRoute} onNavigate={handleNavigate} />
+      <MobileBottomNav
+        activeRoute={activeRoute}
+        onNavigate={handleNavigate}
+        missionsReadyCount={missions.readyToClaimCount}
+      />
 
       <ResetConfirmModal
         isOpen={isResetModalOpen}

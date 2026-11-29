@@ -48,7 +48,7 @@ export function ResetConfirmModal({
         <div className="p-6">
           <div className="flex items-start justify-between gap-4">
             <h2 id="reset-modal-title" className="font-display text-lg font-bold text-[#111827]">
-              Demo Wallet & Reset
+              Wallet Overview &amp; Session Reset
             </h2>
             <button
               type="button"
@@ -61,18 +61,18 @@ export function ResetConfirmModal({
           </div>
 
           <p className="mt-3 text-sm leading-relaxed text-[#4B5563]">
-            Your current balance is{' '}
-            <span className="font-mono-tabular font-bold text-[#D97706]">
+            Current balance:{' '}
+            <span className="font-mono-tabular font-bold text-[#159E0D]">
               {currentBalance.toLocaleString()} Ksh
             </span>{' '}
             across{' '}
             <span className="font-mono-tabular font-bold text-[#111827]">
               {activityCount}
             </span>{' '}
-            recorded demo {activityCount === 1 ? 'round' : 'rounds'}.
+            recorded {activityCount === 1 ? 'round' : 'rounds'}.
           </p>
 
-          <div className="mt-3 rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-3 space-y-2">
+          <div className="mt-3.5 rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <MpesaMark tone="light" size="compact" showDemoTag />
               <div className="flex items-center gap-1.5">
@@ -82,9 +82,9 @@ export function ResetConfirmModal({
                     onCancel();
                     onOpenCashier('deposit');
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#BBF7D0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#159E0D] hover:bg-[#F0FDF4]"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#BBF7D0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#159E0D] hover:bg-[#F0FDF4]"
                 >
-                  <ArrowDownLeft className="h-3 w-3" aria-hidden="true" />
+                  <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Deposit</span>
                 </button>
                 <button
@@ -93,20 +93,20 @@ export function ResetConfirmModal({
                     onCancel();
                     onOpenCashier('withdraw');
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-bold text-[#334155] hover:bg-[#F1F5F9]"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-bold text-[#334155] hover:bg-[#F1F5F9]"
                 >
-                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Withdraw</span>
                 </button>
               </div>
             </div>
             <p className="text-xs leading-relaxed text-[#4B5563]">
-              Virtual Ksh only. Simulated balances are non-transferable, have no
-              monetary value, and cannot be withdrawn as real cash via M-Pesa.
+              Virtual Ksh only. Simulated balances have no monetary value and cannot
+              be transferred outside the app.
             </p>
           </div>
 
-          <p className="mt-3 text-sm text-[#4B5563]">
+          <p className="mt-3.5 text-sm text-[#4B5563]">
             Resetting restores your balance to{' '}
             <span className="font-mono-tabular font-semibold text-[#111827]">
               {initialBalance.toLocaleString()} Ksh

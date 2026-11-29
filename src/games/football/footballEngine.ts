@@ -19,7 +19,13 @@ export const DEFAULT_FOOTBALL_CONFIG: FootballConfig = {
   betweenMatchBreakSeconds: 15,
   marketCutoffSeconds: 5,
   inPlayEnabled: false,
-  leagueNames: ['Nairobi Premier', 'Coastal League', 'Great Rift League'],
+  leagueNames: [
+    'Nairobi Premier',
+    'Coastal League',
+    'Great Rift League',
+    'English Premier League',
+    'UEFA Champions League',
+  ],
 };
 
 export const FOOTBALL_ODDS: Record<FootballSelection, number> = {
@@ -38,6 +44,284 @@ const TEAM_NAMES = [
   'Machakos Rovers',
   'Nyeri Town',
 ];
+
+const EPL_TEAM_NAMES = [
+  'Arsenal',
+  'Chelsea',
+  'Liverpool',
+  'Man City',
+  'Man United',
+  'Tottenham',
+  'Newcastle',
+  'Aston Villa',
+];
+
+const UCL_TEAM_NAMES = [
+  'Real Madrid',
+  'Barcelona',
+  'Bayern Munich',
+  'PSG',
+  'Inter Milan',
+  'AC Milan',
+  'Borussia Dortmund',
+  'Atlético Madrid',
+];
+
+const KENYAN_PLAYER_NAMES = [
+  'A. Otieno',
+  'K. Mwangi',
+  'B. Kiptoo',
+  'D. Wekesa',
+  'E. Njoroge',
+  'F. Ouma',
+  'G. Kariuki',
+  'H. Maina',
+  'I. Barasa',
+  'J. Kamau',
+  'L. Mutua',
+];
+
+// 4-3-3 starting XIs ordered by formation slot: [GK, RB, CB, CB, LB, DM, CM, CM, RW, ST, LW]
+export const CLUB_SQUADS: Record<string, string[]> = {
+  // English Premier League
+  Arsenal: [
+    'D. Raya',
+    'B. White',
+    'W. Saliba',
+    'G. Magalhães',
+    'J. Timber',
+    'D. Rice',
+    'M. Ødegaard',
+    'M. Merino',
+    'B. Saka',
+    'K. Havertz',
+    'G. Martinelli',
+  ],
+  Chelsea: [
+    'R. Sánchez',
+    'M. Gusto',
+    'W. Fofana',
+    'L. Colwill',
+    'M. Cucurella',
+    'M. Caicedo',
+    'E. Fernández',
+    'C. Palmer',
+    'N. Madueke',
+    'N. Jackson',
+    'P. Neto',
+  ],
+  Liverpool: [
+    'Alisson',
+    'T. Alexander-Arnold',
+    'I. Konaté',
+    'V. van Dijk',
+    'A. Robertson',
+    'R. Gravenberch',
+    'A. Mac Allister',
+    'D. Szoboszlai',
+    'M. Salah',
+    'D. Jota',
+    'L. Díaz',
+  ],
+  'Man City': [
+    'Ederson',
+    'K. Walker',
+    'R. Dias',
+    'J. Stones',
+    'J. Gvardiol',
+    'Rodri',
+    'K. De Bruyne',
+    'B. Silva',
+    'P. Foden',
+    'E. Haaland',
+    'J. Doku',
+  ],
+  'Man United': [
+    'A. Onana',
+    'N. Mazraoui',
+    'M. de Ligt',
+    'L. Martínez',
+    'D. Dalot',
+    'M. Ugarte',
+    'K. Mainoo',
+    'B. Fernandes',
+    'A. Diallo',
+    'R. Højlund',
+    'M. Rashford',
+  ],
+  Tottenham: [
+    'G. Vicario',
+    'P. Porro',
+    'C. Romero',
+    'M. van de Ven',
+    'D. Udogie',
+    'Y. Bissouma',
+    'J. Maddison',
+    'D. Kulusevski',
+    'B. Johnson',
+    'D. Solanke',
+    'H. Son',
+  ],
+  Newcastle: [
+    'N. Pope',
+    'K. Trippier',
+    'F. Schär',
+    'D. Burn',
+    'L. Hall',
+    'B. Guimarães',
+    'S. Tonali',
+    'Joelinton',
+    'J. Murphy',
+    'A. Isak',
+    'A. Gordon',
+  ],
+  'Aston Villa': [
+    'E. Martínez',
+    'M. Cash',
+    'E. Konsa',
+    'P. Torres',
+    'L. Digne',
+    'A. Onana',
+    'Y. Tielemans',
+    'J. McGinn',
+    'L. Bailey',
+    'O. Watkins',
+    'M. Rogers',
+  ],
+
+  // UEFA Champions League
+  'Real Madrid': [
+    'T. Courtois',
+    'D. Carvajal',
+    'É. Militão',
+    'A. Rüdiger',
+    'F. Mendy',
+    'A. Tchouaméni',
+    'F. Valverde',
+    'J. Bellingham',
+    'Rodrygo',
+    'K. Mbappé',
+    'Vinícius Jr.',
+  ],
+  Barcelona: [
+    'M. ter Stegen',
+    'J. Koundé',
+    'P. Cubarsí',
+    'I. Martínez',
+    'A. Balde',
+    'F. de Jong',
+    'Pedri',
+    'D. Olmo',
+    'L. Yamal',
+    'R. Lewandowski',
+    'Raphinha',
+  ],
+  'Bayern Munich': [
+    'M. Neuer',
+    'J. Kimmich',
+    'D. Upamecano',
+    'M. Kim',
+    'A. Davies',
+    'J. Palhinha',
+    'L. Goretzka',
+    'J. Musiala',
+    'M. Olise',
+    'H. Kane',
+    'L. Sané',
+  ],
+  PSG: [
+    'G. Donnarumma',
+    'A. Hakimi',
+    'Marquinhos',
+    'W. Pacho',
+    'N. Mendes',
+    'Vitinha',
+    'W. Zaïre-Emery',
+    'J. Neves',
+    'O. Dembélé',
+    'G. Ramos',
+    'B. Barcola',
+  ],
+  'Inter Milan': [
+    'Y. Sommer',
+    'B. Pavard',
+    'F. Acerbi',
+    'A. Bastoni',
+    'F. Dimarco',
+    'H. Çalhanoğlu',
+    'N. Barella',
+    'H. Mkhitaryan',
+    'D. Dumfries',
+    'L. Martínez',
+    'M. Thuram',
+  ],
+  'AC Milan': [
+    'M. Maignan',
+    'D. Calabria',
+    'F. Tomori',
+    'M. Thiaw',
+    'T. Hernández',
+    'Y. Fofana',
+    'T. Reijnders',
+    'R. Loftus-Cheek',
+    'C. Pulisic',
+    'Á. Morata',
+    'R. Leão',
+  ],
+  'Borussia Dortmund': [
+    'G. Kobel',
+    'J. Ryerson',
+    'W. Anton',
+    'N. Schlotterbeck',
+    'I. Maatsen',
+    'E. Can',
+    'M. Sabitzer',
+    'J. Brandt',
+    'K. Adeyemi',
+    'S. Guirassy',
+    'J. Gittens',
+  ],
+  'Atlético Madrid': [
+    'J. Oblak',
+    'M. Llorente',
+    'J. Giménez',
+    'R. Le Normand',
+    'R. Mandava',
+    'Koke',
+    'R. De Paul',
+    'C. Gallagher',
+    'A. Griezmann',
+    'J. Álvarez',
+    'S. Lino',
+  ],
+};
+
+export function getTeamSquad(teamName: string): string[] {
+  const clubSquad = CLUB_SQUADS[teamName];
+  if (clubSquad) {
+    return clubSquad;
+  }
+  const offset = teamName
+    .split('')
+    .reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % KENYAN_PLAYER_NAMES.length;
+  return KENYAN_PLAYER_NAMES.map(
+    (_, idx) => KENYAN_PLAYER_NAMES[(idx + offset) % KENYAN_PLAYER_NAMES.length]
+  );
+}
+
+export function getTeamsForLeague(leagueName: string): string[] {
+  const lower = leagueName.toLowerCase();
+  if (
+    (lower.includes('english') || lower.includes('epl') || lower.includes('premier')) &&
+    !lower.includes('nairobi')
+  ) {
+    return EPL_TEAM_NAMES;
+  }
+  if (lower.includes('champions') || lower.includes('ucl') || lower.includes('uefa')) {
+    return UCL_TEAM_NAMES;
+  }
+  return TEAM_NAMES;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -164,8 +448,9 @@ export function buildFootballStandings(
 
   leagueNames.forEach((leagueName, leagueIndex) => {
     const leagueId = getFootballLeagueId(leagueName, leagueIndex);
+    const leagueTeams = getTeamsForLeague(leagueName);
     const teamRows = new Map(
-      TEAM_NAMES.map((team) => [
+      leagueTeams.map((team) => [
         team,
         {
           leagueId,
@@ -352,19 +637,54 @@ function createMatchAction(randomFn?: RandomFloatFn): {
   };
 }
 
+function formatPlayerActionDetail(
+  type: FootballMatchEvent['type'],
+  baseDetail: string,
+  attackingTeamName: string,
+  defendingTeamName: string,
+  seed: number
+): string {
+  const attackers = getTeamSquad(attackingTeamName);
+  const defenders = getTeamSquad(defendingTeamName);
+  const forward = attackers[6 + (Math.abs(seed) % 5)]; // CM/RW/ST/LW
+  const outfielder = attackers[1 + (Math.abs(seed) % 7)]; // defenders & midfielders
+  const keeper = defenders[0];
+
+  switch (type) {
+    case 'GOAL':
+      return `Goal! Clinical finish by ${forward}`;
+    case 'SAVE':
+      return `${keeper} denies ${forward} with a sharp save`;
+    case 'SHOT_WIDE':
+      return `${forward} shoots just wide of the post`;
+    case 'YELLOW_CARD':
+      return `Yellow card shown to ${outfielder}`;
+    default:
+      return baseDetail;
+  }
+}
+
 function createMatchEvents(
   goals: FootballGoalEvent[],
   durationMs: number,
-  randomFn?: RandomFloatFn
+  randomFn?: RandomFloatFn,
+  homeTeam = 'Home',
+  awayTeam = 'Away'
 ): FootballMatchEvent[] {
   const events: FootballMatchEvent[] = [
     { id: createUniqueId('event'), atMs: 0, team: 'NEUTRAL', type: 'KICK_OFF', detail: 'Kick-off' },
-    ...goals.map((goal) => ({
+    ...goals.map((goal, idx) => ({
       id: goal.id,
       atMs: goal.atMs,
       team: goal.team,
       type: 'GOAL' as const,
-      detail: 'Goal! Clinical finish',
+      detail: formatPlayerActionDetail(
+        'GOAL',
+        'Goal! Clinical finish',
+        goal.team === 'HOME' ? homeTeam : awayTeam,
+        goal.team === 'HOME' ? awayTeam : homeTeam,
+        goal.atMs + idx
+      ),
     })),
   ];
 
@@ -374,12 +694,19 @@ function createMatchEvents(
     const atMs = Math.floor(
       secureRandomFloat(randomFn) * Math.max(1, durationMs - 2000)
     ) + 1000;
+    const team: 'HOME' | 'AWAY' = secureRandomFloat(randomFn) < 0.5 ? 'HOME' : 'AWAY';
     events.push({
       id: createUniqueId('event'),
       atMs: Math.min(durationMs - 1, atMs),
-      team: secureRandomFloat(randomFn) < 0.5 ? 'HOME' : 'AWAY',
+      team,
       type: action.type,
-      detail: action.detail,
+      detail: formatPlayerActionDetail(
+        action.type,
+        action.detail,
+        team === 'HOME' ? homeTeam : awayTeam,
+        team === 'HOME' ? awayTeam : homeTeam,
+        atMs + index
+      ),
     });
   }
 
@@ -506,18 +833,21 @@ export function createFootballMatch(
   durationSeconds: number,
   randomFn?: RandomFloatFn
 ): FootballMatch {
-  const homeIndex = (fixtureNumber * 2) % TEAM_NAMES.length;
-  const awayIndex = (homeIndex + 3 + fixtureNumber % 3) % TEAM_NAMES.length;
+  const leagueTeams = getTeamsForLeague(leagueName);
+  const homeIndex = (fixtureNumber * 2 + leagueIndex) % leagueTeams.length;
+  const awayIndex = (homeIndex + 3 + (fixtureNumber % 3)) % leagueTeams.length;
+  const homeTeam = leagueTeams[homeIndex];
+  const awayTeam = leagueTeams[awayIndex];
   const durationMs = durationSeconds * 1000;
   const { goals, finalScore } = createGoals(durationMs, randomFn);
-  const events = createMatchEvents(goals, durationMs, randomFn);
+  const events = createMatchEvents(goals, durationMs, randomFn, homeTeam, awayTeam);
 
   return {
     id: createUniqueId('match'),
     leagueId: getFootballLeagueId(leagueName, leagueIndex),
     leagueName,
-    homeTeam: TEAM_NAMES[homeIndex],
-    awayTeam: TEAM_NAMES[awayIndex],
+    homeTeam,
+    awayTeam,
     kickoffAtMs,
     endsAtMs: kickoffAtMs + durationMs,
     status: 'UPCOMING',

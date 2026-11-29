@@ -7,3 +7,10 @@ data/
 *.log
 .env*
 !.env.example
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite3
+.pytest_cache/
+payment-backend/admin-ui/node_modules/
+payment-backend/admin-ui/dist/

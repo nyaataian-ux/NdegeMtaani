@@ -1,8 +1,7 @@
 from typing import Generic, TypeVar, Type, Optional, List, Any
 from uuid import UUID
-from sqlalchemy import select, func
+from sqlalchemy import select, func, desc, asc
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import DeclarativeBase
 
 from app.db.session import Base
 
@@ -34,10 +33,13 @@ class BaseRepository(Generic[ModelType]):
             for field, value in filters.items():
                 query = query.where(getattr(self.model, field) == value)
         if order_by:
-            query = query.order_by(getattr(self.model, order_by))
+            if order_by.startswith("-"):
+                query = query.order_by(desc(getattr(self.model, order_by[1:])))
+            else:
+                query = query.order_by(asc(getattr(self.model, order_by)))
         query = query.offset(skip).limit(limit)
         result = await self.db.execute(query)
-        return result.scalars().all()
+        return list(result.scalars().all())
 
     async def count(self, filters: Optional[dict] = None) -> int:
         query = select(func.count(self.model.id))
@@ -45,7 +47,7 @@ class BaseRepository(Generic[ModelType]):
             for field, value in filters.items():
                 query = query.where(getattr(self.model, field) == value)
         result = await self.db.execute(query)
-        return result.scalar_one()
+        return int(result.scalar_one() or 0)
 
     async def create(self, obj_in: ModelType) -> ModelType:
         self.db.add(obj_in)
@@ -60,16 +62,6 @@ class BaseRepository(Generic[ModelType]):
         await self.db.refresh(db_obj)
         return db_obj
 
-    async def delete(self, id: UUID) -> bool:
-        obj = await self.get(id)
-        if obj:
-            await self.db.delete(obj)
-            await self.db.flush()
-            return True
-        return False
-
     async def exists(self, id: UUID) -> bool:
-        result = await self.db.execute(
-            select(self.model.id).where(self.model.id == id)
-        )
+        result = await self.db.execute(select(self.model.id).where(self.model.id == id))
         return result.scalar_one_or_none() is not None

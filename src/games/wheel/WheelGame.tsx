@@ -27,6 +27,8 @@ interface WheelGameProps {
   ) => Promise<{ ok: true; outcome: SpinRoundOutcome } | { ok: false; error: string }>;
   onNavigate: (route: NavRoute) => void;
   onSpinStateChange?: (isSpinning: boolean) => void;
+  externalStake?: number;
+  onExternalStakeChange?: (stake: number) => void;
 }
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
@@ -65,8 +67,18 @@ export function WheelGame({
   onPlayWheelRound,
   onNavigate,
   onSpinStateChange,
+  externalStake,
+  onExternalStakeChange,
 }: WheelGameProps) {
-  const [stakeInput, setStakeInput] = useState('100');
+  const [stakeInput, setStakeInput] = useState(() =>
+    externalStake !== undefined ? String(externalStake) : '100'
+  );
+
+  useEffect(() => {
+    if (externalStake !== undefined && Number(stakeInput) !== externalStake) {
+      setStakeInput(String(externalStake));
+    }
+  }, [externalStake]); // eslint-disable-line react-hooks/exhaustive-deps
   const [rotation, setRotation] = useState(0);
   const [clapperTilt, setClapperTilt] = useState(0);
   const [winningSegmentIndex, setWinningSegmentIndex] = useState<number | null>(null);
@@ -220,15 +232,15 @@ export function WheelGame({
   });
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+    <div className="grid grid-cols-1 gap-3.5 sm:gap-6 lg:grid-cols-12 items-start">
       {/* Left: Crisp White Frame + Real Physics Brushed-Brass Wheel */}
-      <div className="lg:col-span-7 rounded-xl border border-[#E2E7EE] bg-white p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="lg:col-span-7 rounded-xl border border-[#D6DEE8] bg-white p-3 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_20px_-6px_rgba(15,23,42,0.07)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div>
-            <h2 className="font-display text-xl font-bold text-[#111827]">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#111827]">
               Spin & Win
             </h2>
-            <p className="mt-0.5 text-xs text-[#4B5563]">
+            <p className="hidden sm:block mt-0.5 text-xs text-[#4B5563]">
               {segments.length} precision enamel segments · Mechanical peg clapper physics
             </p>
           </div>
@@ -255,8 +267,8 @@ export function WheelGame({
           )}
         </div>
 
-        <div className="mt-5 rounded-xl border border-[#1E293B] spinx-stage-surface p-5 sm:p-7 flex flex-col items-center justify-center">
-          <div className="relative w-full max-w-[390px] aspect-square">
+        <div className="mt-2.5 sm:mt-5 rounded-xl border border-[#1E293B] spinx-stage-surface p-3.5 sm:p-7 flex flex-col items-center justify-center">
+          <div className="relative w-full max-w-[236px] sm:max-w-[370px] aspect-square">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-4 rounded-full bg-[radial-gradient(circle,rgba(247,181,0,0.22)_0%,transparent_72%)] blur-xl"
@@ -456,19 +468,19 @@ export function WheelGame({
         </div>
       </div>
 
-      {/* Right: OdiBets-Style White Demo Spin Slip with Vivid Green Header */}
-      <div className="lg:col-span-5 overflow-hidden rounded-xl border border-[#E2E7EE] bg-white shadow-xs">
-        <div className="flex items-center justify-between bg-[#159E0D] px-5 py-3 text-white">
-          <h3 className="font-display text-base font-bold">
+      {/* Right: Sticky White Spin Slip — Spin CTA prioritized on mobile */}
+      <div className="lg:col-span-5 lg:sticky lg:top-[76px] overflow-hidden rounded-xl border border-[#D6DEE8] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05),0_8px_20px_-6px_rgba(15,23,42,0.07)]">
+        <div className="flex items-center justify-between bg-[#159E0D] px-4 py-2.5 sm:px-5 sm:py-3 text-white">
+          <h3 className="font-display text-sm sm:text-base font-bold">
             Spin Slip
           </h3>
-          <span className="text-xs font-semibold text-white/90">
-            Ksh
+          <span className="font-mono-tabular text-xs font-semibold text-white/90">
+            Top {maxMult}× ({maxPreviewReturn.toLocaleString()} Ksh)
           </span>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5">
-          <p className="text-xs leading-relaxed text-[#4B5563]">
+        <div className="p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-5">
+          <p className="hidden sm:block order-1 text-xs leading-relaxed text-[#4B5563]">
             Return equals{' '}
             <code className="font-mono-tabular font-semibold text-[#111827]">
               floor(stake × multiplier)
@@ -476,17 +488,23 @@ export function WheelGame({
             in virtual Ksh (min {MIN_DEMO_STAKE} Ksh).
           </p>
 
-          <StakeSelector
-            stakeInput={stakeInput}
-            onStakeInputChange={(v) => {
-              setErrorMsg(null);
-              setStakeInput(v);
-            }}
-            balance={balance}
-            disabled={isSpinning || pausedForBreak}
-          />
+          <div className="order-2 lg:order-2">
+            <StakeSelector
+              stakeInput={stakeInput}
+              onStakeInputChange={(v) => {
+                setErrorMsg(null);
+                setStakeInput(v);
+                const n = Number(v);
+                if (Number.isInteger(n) && n >= MIN_DEMO_STAKE && onExternalStakeChange) {
+                  onExternalStakeChange(n);
+                }
+              }}
+              balance={balance}
+              disabled={isSpinning || pausedForBreak}
+            />
+          </div>
 
-          <div className="flex items-center justify-between rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
+          <div className="hidden sm:flex order-3 items-center justify-between rounded-lg border border-[#E2E7EE] bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
             <span className="text-[#4B5563]">Top segment ceiling ({maxMult}×)</span>
             <span className="font-mono-tabular font-bold text-[#D97706]">
               {maxPreviewReturn.toLocaleString()} Ksh
@@ -497,33 +515,42 @@ export function WheelGame({
             type="button"
             onClick={() => void handleSpin()}
             disabled={isSpinning || pausedForBreak || balance < MIN_DEMO_STAKE}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#159E0D] px-5 py-3 text-sm font-bold text-white shadow-sm transition-colors duration-150 hover:bg-[#12850B] disabled:cursor-not-allowed disabled:opacity-45 min-h-[48px]"
+            className="spinx-cta-primary order-1 lg:order-4 flex w-full items-center justify-between gap-2.5 rounded-xl px-5 py-3.5 text-sm sm:text-base font-extrabold disabled:cursor-not-allowed disabled:opacity-45 min-h-[54px] whitespace-nowrap"
           >
-            <RotateCw
-              className={`h-4 w-4 ${isSpinning && !reducedMotion ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>
-              {pausedForBreak
-                ? 'Paused for Break'
-                : isSpinning
-                  ? 'Spinning Wheel...'
-                  : 'Spin Wheel'}
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <RotateCw
+                className={`h-5 w-5 shrink-0 ${isSpinning && !reducedMotion ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                {pausedForBreak
+                  ? 'Paused for Break'
+                  : isSpinning
+                    ? 'Spinning Wheel...'
+                    : `Spin Wheel · ${validPreviewStake || MIN_DEMO_STAKE} Ksh`}
+              </span>
             </span>
+            {!pausedForBreak && !isSpinning && (
+              <span className="font-mono-tabular text-xs font-extrabold text-[#DCFCE7] shrink-0">
+                Max {maxPreviewReturn.toLocaleString()}
+              </span>
+            )}
           </button>
 
-          <ResultMessage
-            outcome={lastResult?.outcome ?? null}
-            headline={lastResult?.headline ?? 'Ready to spin'}
-            detail={
-              lastResult?.detail ??
-              'Server locks the wheel outcome before the animation begins.'
-            }
-            netChange={lastResult?.netChange}
-            error={errorMsg}
-          />
+          <div className="order-5">
+            <ResultMessage
+              outcome={lastResult?.outcome ?? null}
+              headline={lastResult?.headline ?? 'Ready to spin'}
+              detail={
+                lastResult?.detail ??
+                'Server locks the wheel outcome before the animation begins.'
+              }
+              netChange={lastResult?.netChange}
+              error={errorMsg}
+            />
+          </div>
 
-          <div className="border-t border-[#EDF0F4] pt-4 text-xs text-[#6B7280] flex items-center justify-between gap-4">
+          <div className="order-6 border-t border-[#EDF0F4] pt-3.5 text-xs text-[#6B7280] flex items-center justify-between gap-4">
             <span>Server-settled Ksh · Simulation only</span>
             <button
               type="button"

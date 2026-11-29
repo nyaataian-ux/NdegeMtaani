@@ -368,7 +368,16 @@ function loadState(): PersistedServerState {
           ? parsed.config.sessionReminderMinutes
           : defaults.sessionReminderMinutes,
       adSlots: normalizeAdSlots(parsed.config?.adSlots),
-      football: normalizeFootballConfig(parsed.config?.football),
+      football: (() => {
+        const normalizedFootball = normalizeFootballConfig(parsed.config?.football);
+        const legacyDefault = ['Nairobi Premier', 'Coastal League', 'Great Rift League'];
+        const isLegacyDefault =
+          normalizedFootball.leagueNames.length === legacyDefault.length &&
+          normalizedFootball.leagueNames.every((name, idx) => name === legacyDefault[idx]);
+        return isLegacyDefault
+          ? { ...normalizedFootball, leagueNames: [...DEFAULT_FOOTBALL_CONFIG.leagueNames] }
+          : normalizedFootball;
+      })(),
     };
 
     let wallet = createInitialWalletState(config.initialBalance);

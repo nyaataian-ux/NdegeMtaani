@@ -200,6 +200,13 @@ export function playBallPop(enabled: boolean, index: number): void {
   playTone(true, freqs[index % freqs.length], 0.075, 'sine', 0.035);
 }
 
+export function playBallMatchDing(enabled: boolean, matchIndex: number): void {
+  if (!enabled) return;
+  const baseFreq = 659.25 + Math.min(4, Math.max(0, matchIndex)) * 110;
+  playTone(true, baseFreq, 0.14, 'triangle', 0.05);
+  setTimeout(() => playTone(true, baseFreq * 1.25, 0.16, 'sine', 0.04), 55);
+}
+
 export function playTakeoffWhoosh(enabled: boolean): void {
   if (!enabled) return;
   const ctx = getAudioContext();

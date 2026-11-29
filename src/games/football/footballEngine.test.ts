@@ -9,6 +9,8 @@ import {
   getNextFootballKickoffAtMs,
   getFootballPhase,
   getFootballSelectionResult,
+  getTeamSquad,
+  getTeamsForLeague,
   normalizeFootballConfig,
   toPublicFootballMatch,
   validateFootballConfig,
@@ -144,7 +146,18 @@ describe('footballEngine', () => {
     expect(normalized.durationSeconds).toBe(60);
     expect(normalized.betweenMatchBreakSeconds).toBe(15);
     expect(normalizeFootballConfig({ durationSeconds: 60 }).betweenMatchBreakSeconds).toBe(15);
-    expect(normalized.leagueNames).toHaveLength(3);
+    expect(normalized.leagueNames).toHaveLength(5);
+    expect(normalized.leagueNames).toContain('English Premier League');
+    expect(normalized.leagueNames).toContain('UEFA Champions League');
+
+    const eplMatch = createFootballMatch('English Premier League', 3, 0, 10_000, 60, () => 0.1);
+    const uclMatch = createFootballMatch('UEFA Champions League', 4, 0, 10_000, 60, () => 0.1);
+    expect(['Arsenal', 'Chelsea', 'Liverpool', 'Man City', 'Man United', 'Tottenham', 'Newcastle', 'Aston Villa']).toContain(eplMatch.homeTeam);
+    expect(['Real Madrid', 'Barcelona', 'Bayern Munich', 'PSG', 'Inter Milan', 'AC Milan', 'Borussia Dortmund', 'Atlético Madrid']).toContain(uclMatch.homeTeam);
+
+    const eplTable = buildFootballStandings([], ['English Premier League'], 10_000);
+    expect(eplTable).toHaveLength(8);
+    expect(eplTable.some((row) => row.team === 'Arsenal')).toBe(true);
 
     expect(
       validateFootballConfig({
@@ -164,5 +177,34 @@ describe('footballEngine', () => {
         betweenMatchBreakSeconds: 4,
       }).valid
     ).toBe(false);
+  });
+
+  it('assigns realistic 11-player real-life squads to EPL and UCL teams while preserving Kenyan squads', () => {
+    const eplTeams = getTeamsForLeague('English Premier League');
+    const uclTeams = getTeamsForLeague('UEFA Champions League');
+    const kenyanNames = ['Otieno', 'Mwangi', 'Kiptoo', 'Wekesa', 'Njoroge', 'Ouma', 'Kariuki', 'Maina', 'Barasa', 'Kamau', 'Mutua'];
+
+    for (const club of [...eplTeams, ...uclTeams]) {
+      const squad = getTeamSquad(club);
+      expect(squad).toHaveLength(11);
+      expect(squad.some((player) => kenyanNames.some((k) => player.includes(k)))).toBe(false);
+    }
+
+    expect(getTeamSquad('Arsenal')).toContain('B. Saka');
+    expect(getTeamSquad('Man City')).toContain('E. Haaland');
+    expect(getTeamSquad('Liverpool')).toContain('M. Salah');
+    expect(getTeamSquad('Real Madrid')).toContain('K. Mbappé');
+    expect(getTeamSquad('Barcelona')).toContain('L. Yamal');
+    expect(getTeamSquad('Bayern Munich')).toContain('H. Kane');
+
+    const kenyanSquad = getTeamSquad('Nairobi City');
+    expect(kenyanSquad).toHaveLength(11);
+    expect(kenyanSquad.some((player) => kenyanNames.some((k) => player.includes(k)))).toBe(true);
+
+    const match = createFootballMatch('English Premier League', 3, 0, 10_000, 60, () => 0.25);
+    const homeOrAwaySquad = [...getTeamSquad(match.homeTeam), ...getTeamSquad(match.awayTeam)];
+    const goalOrAction = match.events?.find((e) => e.type === 'GOAL' || e.type === 'SAVE' || e.type === 'SHOT_WIDE');
+    expect(goalOrAction).toBeDefined();
+    expect(homeOrAwaySquad.some((name) => goalOrAction!.detail.includes(name))).toBe(true);
   });
 });
